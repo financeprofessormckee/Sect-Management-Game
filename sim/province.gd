@@ -9,6 +9,20 @@ extends RefCounted
 const C := preload("res://sim/config.gd")
 
 
+## The five rival sects of the Margraviate of Nebelmark, one per aim, in a fixed order so the
+## map layout and the rival ids (r1..r5) are deterministic. `full` is the sect's proper style
+## (the Rival sects table); `short` is the place-name (map site labels). The sects are Eric's
+## canon; the aim each pursues here is a gameplay mapping we invented for this build -- see the
+## PR's "New canon" note, since the owner may want a different sect to raid/develop/etc.
+const RIVAL_SECTS := [
+	{"aim": "raid", "full": "Klingenbrueder, Brothers of the Bare Blade", "short": "Klingenbrueder"},
+	{"aim": "develop", "full": "Silberkessel Guild-Abbey", "short": "Silberkessel"},
+	{"aim": "prestige", "full": "Prince-Bishopric of Goldenstein", "short": "Goldenstein"},
+	{"aim": "expand", "full": "Stillwasser Priory", "short": "Stillwasser"},
+	{"aim": "court", "full": "Falkenrath Hall", "short": "Falkenrath"},
+]
+
+
 ## Build the starting province. Positions come from a radial layout (the sect at the
 ## centre, rivals in a ring around it) with a little seeded jitter, so the map looks the
 ## same for a given seed.
@@ -43,15 +57,14 @@ static func _layout(rng: RandomNumberGenerator) -> Array:
 	var cy := C.PROVINCE_HEIGHT * 0.5
 	var out := []
 	out.append(_s("seat", "Blauquell Abbey", "seat", 3, "vein", cx, cy, true, 2, "sect"))
-	var rnames := ["the Crimson March", "the Silver Compact", "the Pale Choir", "the Iron Covenant", "the Gilded See"]
 	for i in 5:
 		var a := 2.0 * PI * (float(i) / 5.0)
 		var rx := cx + cos(a) * 380.0 + rng.randf_range(-20.0, 20.0)
 		var ry := cy + sin(a) * 300.0 + rng.randf_range(-20.0, 20.0)
-		out.append(_s("r%d_home" % i, rnames[i] + " seat", "holding", 3, "mixed", rx, ry, true, 2, "r%d" % (i + 1)))
+		out.append(_s("r%d_home" % i, RIVAL_SECTS[i]["short"] + " seat", "holding", 3, "mixed", rx, ry, true, 2, "r%d" % (i + 1)))
 		var hx := cx + cos(a) * 470.0 + rng.randf_range(-20.0, 20.0)
 		var hy := cy + sin(a) * 380.0 + rng.randf_range(-20.0, 20.0)
-		out.append(_s("r%d_hold" % i, rnames[i] + " holding", "holding", 2, "mixed", hx, hy, true, 1, "r%d" % (i + 1)))
+		out.append(_s("r%d_hold" % i, RIVAL_SECTS[i]["short"] + " holding", "holding", 2, "mixed", hx, hy, true, 1, "r%d" % (i + 1)))
 	var wild_names := ["the Amber Vein", "the Saltmarsh", "Corvin Pass", "St. Alda's Well", "the Hollowmere", "Ravenford", "the Thornreach", "Greycross Mine"]
 	var specs := ["vein", "herbs", "ore", "bounty", "mixed", "bounty", "ore", "herbs"]
 	for i in 8:
@@ -70,14 +83,12 @@ static func _layout(rng: RandomNumberGenerator) -> Array:
 
 
 static func _make_rivals() -> Dictionary:
-	var rnames := ["the Crimson March", "the Silver Compact", "the Pale Choir", "the Iron Covenant", "the Gilded See"]
-	var raims := ["raid", "develop", "prestige", "expand", "court"]
 	var rivals := {}
 	for i in 5:
 		rivals["r%d" % (i + 1)] = {
 			"id": "r%d" % (i + 1),
-			"name": rnames[i],
-			"aim": raims[i],
+			"name": RIVAL_SECTS[i]["full"],
+			"aim": RIVAL_SECTS[i]["aim"],
 			"home": "r%d_home" % i,
 			"owned": ["r%d_home" % i, "r%d_hold" % i],
 			"power": 1.0,
@@ -347,7 +358,7 @@ static func _sect_holdings(prov: Dictionary) -> Array:
 	return out
 
 
-## The raiders (e.g. the Crimson March) strike a sect holding and damage its integrity, so it
+## The raiders (e.g. Klingenbrueder, Brothers of the Bare Blade) strike a sect holding and damage its integrity, so it
 ## yields less next year. A holding driven to ruin can be seized outright. The sect's share of
 ## the combined power blunts the blow.
 static func _rival_raid(prov: Dictionary, r: Dictionary, sect_power: float, events: Array, rng: RandomNumberGenerator) -> int:
@@ -381,7 +392,7 @@ static func _rival_raid(prov: Dictionary, r: Dictionary, sect_power: float, even
 	return 1
 
 
-## The developers (e.g. the Silver Compact) deepen one of their own holdings, growing richer
+## The developers (e.g. Silberkessel Guild-Abbey) deepen one of their own holdings, growing richer
 ## and stronger without taking new ground.
 static func _rival_develop(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> void:
 	var owned := _rival_holdings(prov, r["id"])
@@ -396,7 +407,7 @@ static func _rival_develop(prov: Dictionary, r: Dictionary, events: Array, rng: 
 		events.append("%s deepened %s; its rents and work grow." % [r["name"], site["name"]])
 
 
-## The prestige-seekers (e.g. the Pale Choir) build renown and the influence it buys. They
+## The prestige-seekers (e.g. the Prince-Bishopric of Goldenstein) build renown and the influence it buys. They
 ## take no ground this year, but their growing name draws strength.
 static func _rival_prestige(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> void:
 	r["prestige"] = float(r.get("prestige", 0.0)) + C.RIVAL_PRESTIGE_GAIN * rng.randf_range(0.6, 1.4)
@@ -405,7 +416,7 @@ static func _rival_prestige(prov: Dictionary, r: Dictionary, events: Array, rng:
 		events.append("%s's renown spreads through the province." % r["name"])
 
 
-## The expansionists (e.g. the Iron Covenant) seize an unclaimed border wild within reach,
+## The expansionists (e.g. Stillwasser Priory) seize an unclaimed border wild within reach,
 ## planting a holding there and racing the sect for the frontier.
 static func _rival_expand(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> int:
 	var wilds := []
@@ -431,7 +442,7 @@ static func _rival_expand(prov: Dictionary, r: Dictionary, events: Array, rng: R
 	return 1
 
 
-## The courtly ones (e.g. the Gilded See) work the hall of princes: their stance toward the
+## The courtly ones (e.g. Falkenrath Hall) work the hall of princes: their stance toward the
 ## sect warms or cools. A warm stance keeps their envoys friendly; a cold one leaves them
 ## ready to side against the sect. This sets the ground for later diplomacy.
 static func _rival_court(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> void:
