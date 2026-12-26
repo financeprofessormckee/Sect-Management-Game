@@ -7,6 +7,7 @@ const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
+const Province := preload("res://sim/province.gd")
 
 var state: Dictionary
 var policy: Dictionary
@@ -20,6 +21,11 @@ var roster: Tree
 var budget_box: VBoxContainer
 var projection: Label
 var inputs := {}
+var map_view
+var owned_tree: Tree
+var frontier_box: VBoxContainer
+var province_header: Label
+var claim_boxes := {}
 
 
 func _ready() -> void:
@@ -49,6 +55,7 @@ func _build() -> void:
 	_build_report()
 	_build_budget()
 	_build_roster()
+	_build_province()
 
 
 func _build_report() -> void:
@@ -152,6 +159,108 @@ func _build_roster() -> void:
 	tabs.add_child(roster)
 
 
+func _build_province() -> void:
+	var page := HBoxContainer.new()
+	page.name = "Province"
+	tabs.add_child(page)
+	map_view = ProvinceMapView.new()
+	map_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_view.custom_minimum_size = Vector2(540, 380)
+	map_view.resized.connect(func(): map_view.queue_redraw())
+	page.add_child(map_view)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(320, 0)
+	page.add_child(scroll)
+	var side := VBoxContainer.new()
+	side.add_theme_constant_override("separation", 6)
+	scroll.add_child(side)
+	province_header = Label.new()
+	province_header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(province_header)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("Holdings of the Abbey"))
+	owned_tree = Tree.new()
+	owned_tree.columns = 4
+	owned_tree.column_titles_visible = true
+	owned_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	for i in 4:
+		owned_tree.set_column_title(i, ["Site", "Rent", "Herb", "Ore"][i])
+	side.add_child(owned_tree)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("The frontier — develop to claim territory"))
+	var note := Label.new()
+	note.text = "A new holding raises the mission cap and pays rent, herbs and ore to the sect. Remote wilds stay uncharted until they are explored."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(note)
+	frontier_box = VBoxContainer.new()
+	side.add_child(frontier_box)
+
+
+## Paints the map and refreshes the holdings list and the develop checkboxes.
+func _refresh_province() -> void:
+	if map_view == null:
+		return
+	var prov: Dictionary = state["province"]
+	var nodes := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		var col := _owner_color(site["owner"])
+		nodes.append({"x": float(site["x"]), "y": float(site["y"]), "name": site["name"], "fill": col[0], "edge": col[1]})
+	map_view.nodes = nodes
+	map_view.queue_redraw()
+	var t := Province.territory(state)
+	province_header.text = "Mission cap ×%.2f   ·   Rent %d stones/yr   ·   %d holdings   ·   Treasury %d stones" % [
+		1.0 + t["mission"] * C.PROVINCE_MISSION_PER_YIELD, roundi(t["rent"]), t["owned"].size(), roundi(state["treasury"])]
+	owned_tree.clear()
+	var root := owned_tree.create_item()
+	var owned_sorted: Array = t["owned"].duplicate()
+	owned_sorted.sort_custom(func(a, b): return prov["sites"][a]["name"] < prov["sites"][b]["name"])
+	for sid in owned_sorted:
+		var site: Dictionary = prov["sites"][sid]
+		var y := Province.site_yields(site)
+		var it := owned_tree.create_item(root)
+		it.set_text(0, site["name"])
+		it.set_text(1, str(roundi(y["rent"])))
+		it.set_text(2, "%0.1f" % y["herbs"])
+		it.set_text(3, "%0.1f" % y["ore"])
+	# Rebuild the claim checkboxes to match what is developable this year.
+	for c in frontier_box.get_children():
+		c.queue_free()
+	claim_boxes.clear()
+	var dev := Province.developable(state)
+	dev.sort_custom(func(a, b): return Province.dev_cost(prov["sites"][a]) < Province.dev_cost(prov["sites"][b]))
+	for sid in dev:
+		var site: Dictionary = prov["sites"][sid]
+		var cb := CheckBox.new()
+		var verb := "Claim" if site["owner"] == "" else "Deepen"
+		cb.text = "%s %s — %d stones" % [verb, site["name"], roundi(Province.dev_cost(site))]
+		cb.toggled.connect(func(_on): _read_inputs())
+		cb.set_pressed_no_signal(sid in policy["claims"])
+		claim_boxes[sid] = cb
+		frontier_box.add_child(cb)
+	if dev.size() == 0:
+		frontier_box.add_child(_label("Nothing claimable here yet."))
+
+
+## Fill and edge colour for a site, by who holds it.
+func _owner_color(owner: String) -> Array:
+	if owner == "sect":
+		return [Color(0.55, 0.30, 0.12), Color(0.9, 0.75, 0.4)]
+	match owner:
+		"r1":
+			return [Color(0.6, 0.15, 0.15), Color(0.9, 0.5, 0.5)]
+		"r2":
+			return [Color(0.33, 0.4, 0.46), Color(0.75, 0.8, 0.86)]
+		"r3":
+			return [Color(0.2, 0.42, 0.26), Color(0.6, 0.86, 0.66)]
+		"r4":
+			return [Color(0.3, 0.3, 0.36), Color(0.66, 0.66, 0.72)]
+		"r5":
+			return [Color(0.5, 0.4, 0.15), Color(0.9, 0.75, 0.45)]
+	return [Color(0.29, 0.29, 0.32), Color(0.56, 0.56, 0.6)]
+
+
 func _grid(title: String, cols: int) -> GridContainer:
 	budget_box.add_child(HSeparator.new())
 	budget_box.add_child(_bold(title))
@@ -216,6 +325,7 @@ func _read_inputs() -> void:
 	policy["noble_quota"] = inputs["noble_quota"].value / 100.0
 	policy["promotion"] = "favor" if inputs["promotion"].selected == 1 else "merit"
 	policy["audits"] = C.HALLS.filter(func(h): return inputs["audit_" + h].button_pressed)
+	policy["claims"] = claim_boxes.keys().filter(func(sid): return sid in claim_boxes and claim_boxes[sid].button_pressed)
 	_update_projection()
 
 
@@ -261,6 +371,7 @@ func _refresh() -> void:
 	ledger_text.text = _ledger_bbcode()
 	_write_inputs()
 	_fill_roster()
+	_refresh_province()
 
 
 func report_text() -> String:
@@ -365,3 +476,33 @@ func roster_rows() -> int:
 		n += g.get_child_count()
 		g = g.get_next()
 	return n
+
+
+class ProvinceMapView extends Control:
+	## A simple top-down map of the province: one filled circle per site, coloured by
+	## owner. Purely cosmetic -- it reads `nodes` and paints them to scale.
+	var nodes: Array = []
+
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var mw: float = C.PROVINCE_WIDTH
+		var mh: float = C.PROVINCE_HEIGHT
+		var sx: float = w / mw
+		var sy: float = h / mh
+		var scale := minf(sx, sy)
+		var ox: float = (w - mw * scale) * 0.5
+		var oy: float = (h - mh * scale) * 0.5
+		# Background wash.
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.09, 0.09, 0.11))
+		for n in nodes:
+			var nx: float = ox + float(n["x"]) * scale
+			var ny: float = oy + float(n["y"]) * scale
+			var r: float = 11.0
+			var fill: Color = n["fill"]
+			var edge: Color = n["edge"]
+			draw_circle(Vector2(nx, ny), r, fill)
+			draw_circle(Vector2(nx, ny), r, edge, false, 2.0)
+			var label := str(n["name"])
+			draw_string(ThemeDB.fallback_font, Vector2(nx + r + 3, ny + 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, edge)

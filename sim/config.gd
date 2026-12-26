@@ -108,3 +108,23 @@ const UNPAID_DUES_MOOD := 3.0
 const NO_PILL_MOOD := 2.0
 const DEFECT_SAT := 25.0
 const DEFECT_CHANCE := 0.15
+
+## The province (large build, milestone 1+). The Margraviate of Nebelmark is a map of
+## named sites; the sect's seat plus holdings it develops, wilds it can claim, and
+## rival-owned sites. Owned territory raises the mission cap and feeds rent, herbs and ore
+## into the economy, which is what lets a growing sect escape the debt spiral.
+const PROVINCE_WIDTH := 1000.0   # map width, world units
+const PROVINCE_HEIGHT := 700.0   # map height
+
+## Yield per "yield-point" (tier x level x integrity) of a developed sect site.
+const PROVINCE_RENT := 60.0          # spirit stones a year of rent and tithe
+const PROVINCE_MISSION_PER_YIELD := 0.06  # each yield-point lifts the mission cap this fraction
+const PROVINCE_HERB_PER_YIELD := 0.4      # herb value fed to the Alchemy Hall
+const PROVINCE_ORE_PER_YIELD := 0.4       # ore value fed to the Forging Hall
+const PROVINCE_ORE_PER_STONE := 1.0       # ore value into forge work, stone for stone
+
+## Developing a wild claims it; upgrading a holding deepens it. Cost in stones, rising with
+## the site's richness and with each extra level.
+const PROVINCE_DEV_BASE := 250.0   # base cost to bring a poor wild to a level-1 holding
+const PROVINCE_DEV_TIER := 120.0   # richer wilds cost more to break
+const PROVINCE_DEV_STEP := 0.4     # each further level costs this fraction more of the base

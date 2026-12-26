@@ -7,6 +7,7 @@ const C := preload("res://sim/config.gd")
 const NewGame := preload("res://sim/new_game.gd")
 const Cult := preload("res://sim/cultivation.gd")
 const Econ := preload("res://sim/economy.gd")
+const Province := preload("res://sim/province.gd")
 const Elders := preload("res://sim/elders.gd")
 const Report := preload("res://sim/report.gd")
 
@@ -42,6 +43,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		return state["last_report"]
 	var rng: RandomNumberGenerator = state["rng"]
 	var policy := sanitize(raw_policy)
+	var prov: Dictionary = Province.territory(state)
 	var req: Dictionary = state["requests"]
 	var opening: float = state["treasury"]
 	var ledger_in := {}
@@ -59,7 +61,10 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		state["treasury"] -= paid
 		financing["Loans repaid"] = -paid
 
-	var halls := Econ.halls(state, policy)
+	var halls := Econ.halls(state, policy, prov)
+	var dev := Province.develop(state, policy.get("claims", []))
+	for e in dev["events"]:
+		events.append(e)
 	var gross := 0.0
 	for k in halls["income"]:
 		ledger_in[k] = halls["income"][k]
@@ -75,6 +80,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	ledger_out["Loan interest"] = Econ.interest_due(state)
 	ledger_out["Recruitment"] = policy["recruits"] * C.RECRUIT_COST
 	ledger_out["Treasure Pavilion restock"] = policy["restock"]
+	ledger_out["Territory development"] = dev["spent"]
 	state["pavilion_stock"] += halls["pavilion_add"] + policy["restock"]
 
 	var cp := {"issued": 0.0, "collected": 0.0, "unpaid": 0}
@@ -167,6 +173,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"events": events,
 		"policy": policy,
 		"game_over": state["game_over"],
+		"province": {"owned": prov["owned"], "rent": roundi(prov["rent"]), "mission_mult": 1.0 + prov["mission"] * C.PROVINCE_MISSION_PER_YIELD},
 	}
 	report["summary"] = Report.summary(state, report)
 	state["last_report"] = report

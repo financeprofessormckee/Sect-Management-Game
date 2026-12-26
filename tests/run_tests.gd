@@ -5,6 +5,7 @@ extends SceneTree
 
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
+const Province := preload("res://sim/province.gd")
 
 var passed := 0
 var failed := 0
@@ -15,6 +16,7 @@ func _init() -> void:
 	_check_ledger_and_invariants()
 	_check_currencies()
 	_check_soft_resistance()
+	_check_province()
 
 
 ## The screens need a running scene tree, so they are checked on the first frame.
@@ -97,6 +99,55 @@ func _check_soft_resistance() -> void:
 	p["budgets"]["martial"] = 0.0
 	var rep := Sim.advance_year(s, p)
 	ok(rep["year"] == 1 and rep["policy"]["budgets"]["martial"] == 0.0, "the player can always act: a zero budget goes through")
+
+
+## The province (large build, milestone 1): territory claims, the mission-cap lift, and
+## that the ledger still ties out with development active.
+func _check_province() -> void:
+	# A claim transfers an unowned border wild to the sect and turns it into a holding.
+	var s0 := Sim.new_game(2)
+	var wilds: Array = Province.developable(s0).filter(func(sid): return s0["province"]["sites"][sid]["owner"] == "")
+	var wild: String = wilds.front()
+	var site: Dictionary = s0["province"]["sites"][wild]
+	ok(site["owner"] == "", "a border wild starts unclaimed")
+	var c_break := Province.dev_cost(site)
+	var res := Province.develop(s0, [wild])
+	ok(res["spent"] > 0.0 and s0["province"]["sites"][wild]["owner"] == "sect", "developing a wild claims it for the sect")
+	ok(s0["province"]["sites"][wild]["kind"] == "holding", "a claimed wild becomes a holding")
+	ok(absf(res["spent"] - c_break) < 0.01, "claiming costs the quoted dev cost (%.0f)" % c_break)
+	ok(Province.dev_cost(site) > c_break, "deepening a holding costs more than breaking it (%.0f -> %.0f)" % [c_break, Province.dev_cost(site)])
+
+	# Owned territory lifts the mission cap, and the ledger still ties out while claiming.
+	var s := Sim.new_game(2)
+	var worst := 0.0
+	for y in 20:
+		var p := Sim.default_policy(s)
+		for sid in Province.developable(s).slice(0, 2):
+			if s["treasury"] > Province.dev_cost(s["province"]["sites"][sid]):
+				p["claims"].append(sid)
+		var rep := Sim.advance_year(s, p)
+		worst = maxf(worst, absf(rep["check"]))
+		if s["game_over"] != "":
+			break
+	ok(Province.mission_cap_mult(s) > 1.0, "owned territory lifts the mission cap (x%.2f)" % Province.mission_cap_mult(s))
+	ok(worst < 0.01, "the ledger ties out every year while claiming (worst %.4f)" % worst)
+
+	# The province replays identically for the same seed.
+	var a := _prov_expand(2, 15)
+	var b := _prov_expand(2, 15)
+	ok(JSON.stringify(a["history"]) == JSON.stringify(b["history"]), "the province replays identically for the same seed")
+
+
+## Play 20+ years, claiming the two cheapest border wilds each year the treasury allows.
+func _prov_expand(seed_value: int, years: int) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	for y in years:
+		var p := Sim.default_policy(s)
+		for sid in Province.developable(s).slice(0, 2):
+			if s["treasury"] > Province.dev_cost(s["province"]["sites"][sid]):
+				p["claims"].append(sid)
+		Sim.advance_year(s, p)
+	return s
 
 
 func _check_ui_loads() -> void:
