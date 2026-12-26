@@ -337,4 +337,28 @@ func _check_ui_loads() -> void:
 	ok(main.state["year"] == 2, "ending a year from the screens advances the simulation")
 	ok(main.report_text().length() > 100, "the yearly report screen has text")
 	ok(main.roster_rows() > 100, "the roster lists the sect's disciples")
+	# The province map marks each site by kind and carries the data the renderer keys on.
+	if main.has_method("_refresh_province"):
+		main._refresh_province()
+		var mv = main.get("map_view")
+		ok(mv != null, "the province map view exists")
+		if mv != null:
+			var nodes: Array = mv.get("nodes")
+			var kinds := {}
+			var typed := nodes.size() > 0
+			for n in nodes:
+				if not n.has("kind"):
+					typed = false
+				if not n.has("border"):
+					typed = false
+				kinds[n.get("kind", "?")] = true
+			ok(nodes.size() > 0, "the map draws the province's sites")
+			ok(typed, "every map node carries a kind and a border flag")
+			ok(kinds.has("seat") and kinds.has("holding") and kinds.has("wild"), "the map shows seats, holdings and wilds")
+			# The shape classifier that _draw() relies on.
+			ok(mv._site_shape("seat", false) == 0, "seats render as circles")
+			ok(mv._site_shape("holding", true) == 0, "holdings render as circles")
+			ok(mv._site_shape("wild", true) == 1, "claimable wilds render as diamonds")
+			ok(mv._site_shape("wild", false) == 2, "uncharted wilds render as dots")
+			ok(mv._site_radius(0, true) > mv._site_radius(0, false), "seats render larger than holdings")
 	main.queue_free()

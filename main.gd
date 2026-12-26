@@ -233,7 +233,7 @@ func _refresh_province() -> void:
 	for sid in prov["sites"]:
 		var site: Dictionary = prov["sites"][sid]
 		var col := _owner_color(site["owner"])
-		nodes.append({"x": float(site["x"]), "y": float(site["y"]), "name": site["name"], "fill": col[0], "edge": col[1]})
+		nodes.append({"x": float(site["x"]), "y": float(site["y"]), "name": site["name"], "fill": col[0], "edge": col[1], "kind": site["kind"], "border": site["border"]})
 	map_view.nodes = nodes
 	map_view.queue_redraw()
 	var t := Province.territory(state)
@@ -551,9 +551,27 @@ func roster_rows() -> int:
 
 
 class ProvinceMapView extends Control:
-	## A simple top-down map of the province: one filled circle per site, coloured by
-	## owner. Purely cosmetic -- it reads `nodes` and paints them to scale.
+	## A top-down map of the province: one marker per site, coloured by owner and shaped by
+	## its kind, so a glance reads the seat, the holdings, the claimable wilds and the distant
+	## uncharted frontier. A key in the corner explains the shapes. Purely cosmetic -- it reads
+	## `nodes` and paints them to scale.
 	var nodes: Array = []
+
+	# Shape codes, kept in sync with _site_shape(): 0 circle, 1 diamond, 2 dot.
+	const _SHAPE_CIRCLE := 0
+	const _SHAPE_DIAMOND := 1
+	const _SHAPE_DOT := 2
+
+	# The map key: each row carries its own swatch colour and shape so the legend is
+	# self-contained (it can't call the main script's _owner_color). The colours mirror the
+	# site colours on the map: sect brown/gold for the seat and holdings, neutral greys for the
+	# unclaimed and uncharted wilds.
+	const _LEGEND := [
+		{"label": "Seat", "kind": "seat", "fill": [0.55, 0.30, 0.12], "edge": [0.9, 0.75, 0.4]},
+		{"label": "Holding (developed)", "kind": "holding", "fill": [0.55, 0.30, 0.12], "edge": [0.9, 0.75, 0.4]},
+		{"label": "Wild (claimable)", "kind": "wild", "border": true, "fill": [0.29, 0.29, 0.32], "edge": [0.56, 0.56, 0.6]},
+		{"label": "Uncharted wild", "kind": "wild", "border": false, "fill": [0.34, 0.36, 0.42], "edge": [0.6, 0.62, 0.68]},
+	]
 
 
 	func _draw() -> void:
@@ -571,10 +589,87 @@ class ProvinceMapView extends Control:
 		for n in nodes:
 			var nx: float = ox + float(n["x"]) * scale
 			var ny: float = oy + float(n["y"]) * scale
-			var r: float = 11.0
 			var fill: Color = n["fill"]
 			var edge: Color = n["edge"]
-			draw_circle(Vector2(nx, ny), r, fill)
-			draw_circle(Vector2(nx, ny), r, edge, false, 2.0)
+			var shape: int = _site_shape(n.get("kind", "wild"), n.get("border", false))
+			var r: float = _site_radius(shape, n.get("kind", "wild") == "seat")
+			_draw_shape(Vector2(nx, ny), r, shape, fill, edge)
 			var label := str(n["name"])
 			draw_string(ThemeDB.fallback_font, Vector2(nx + r + 3, ny + 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, edge)
+		_draw_legend()
+
+
+	## Shape code for a site, from its kind and whether it is a claimable border wild. Pure so
+	## the classification can be checked headlessly: 0 circle, 1 diamond, 2 small dot.
+	func _site_shape(kind: String, border: bool) -> int:
+		if kind == "seat" or kind == "holding":
+			return _SHAPE_CIRCLE
+		if kind == "wild" and border:
+			return _SHAPE_DIAMOND
+		return _SHAPE_DOT
+
+
+	## Marker radius for a shape. Seats read larger than ordinary holdings.
+	func _site_radius(shape: int, is_seat: bool) -> float:
+		if is_seat:
+			return 15.0
+		match shape:
+			_SHAPE_CIRCLE: return 11.0
+			_SHAPE_DIAMOND: return 9.0
+			_SHAPE_DOT: return 6.0
+		return 11.0
+
+
+	func _draw_shape(center: Vector2, r: float, shape: int, fill: Color, edge: Color) -> void:
+		match shape:
+			_SHAPE_CIRCLE:
+				draw_circle(center, r, fill)
+				draw_circle(center, r, edge, false, 2.0)
+			_SHAPE_DIAMOND:
+				var pts := PackedVector2Array([
+					Vector2(center.x, center.y - r),
+					Vector2(center.x + r, center.y),
+					Vector2(center.x, center.y + r),
+					Vector2(center.x - r, center.y),
+				])
+				draw_colored_polygon(pts, fill)
+				draw_polyline(pts, edge, 2.0)
+			_SHAPE_DOT:
+				draw_circle(center, r, fill)
+				draw_circle(center, r, edge, false, 1.5)
+
+
+	func _draw_legend() -> void:
+		var pad := 12.0
+		var row_h := 22.0
+		var sw := 16.0
+		var count := _LEGEND.size()
+		var bg_pad := 8.0
+		var bg_h := float(count) * row_h + bg_pad * 2.0
+		var bg_w := 220.0
+		var bx := pad
+		var by := size.y - bg_h - pad
+		# Semi-transparent panel so the key reads over the map.
+		draw_rect(Rect2(bx, by, bg_w, bg_h), Color(0.05, 0.05, 0.07, 0.62))
+		draw_rect(Rect2(bx, by, bg_w, bg_h), Color(0.35, 0.35, 0.4), false, 1.0)
+		var y := by + bg_pad
+		for entry in _LEGEND:
+			var cx := bx + bg_pad + sw * 0.5
+			var cy := y + row_h * 0.5
+			var fill: Color = Color(entry["fill"][0], entry["fill"][1], entry["fill"][2])
+			var edge: Color = Color(entry["edge"][0], entry["edge"][1], entry["edge"][2])
+			var shape: int = _site_shape(entry["kind"], entry.get("border", false))
+			var is_seat: bool = entry["kind"] == "seat"
+			var r := 9.0 if is_seat else 8.0
+			if shape == _SHAPE_DIAMOND:
+				r = 7.0
+			elif shape == _SHAPE_DOT:
+				r = 4.0
+			_draw_shape(Vector2(cx, cy), r, shape, fill, edge)
+			if is_seat:
+				# The square inset that marks a capital on the map, drawn in the key too.
+				var sq := r * 0.45
+				draw_rect(Rect2(Vector2(cx - sq, cy - sq), Vector2(sq * 2.0, sq * 2.0)), Color(0.05, 0.05, 0.07, 0.9))
+				draw_rect(Rect2(Vector2(cx - sq, cy - sq), Vector2(sq * 2.0, sq * 2.0)), edge, false, 2.0)
+			draw_string(ThemeDB.fallback_font, Vector2(bx + bg_pad + sw + 4, y + 15), entry["label"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.88, 0.88, 0.9))
+			y += row_h
