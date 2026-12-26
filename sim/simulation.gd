@@ -1,7 +1,7 @@
 extends RefCounted
 ## The yearly spine. advance_year(state, policy) resolves one year as four quarters with no
 ## screens attached and returns the year's report. The state's RandomNumberGenerator is the
-## only random source, so a seed and a list of policies replay a campaign exactly.
+## only random source once a game starts, so a seed and a list of policies replay a campaign exactly.
 
 const C := preload("res://sim/config.gd")
 const NewGame := preload("res://sim/new_game.gd")
@@ -41,6 +41,7 @@ static func sanitize(policy: Dictionary) -> Dictionary:
 static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionary:
 	if state["game_over"] != "":
 		return state["last_report"]
+	Province.ensure(state)
 	var rng: RandomNumberGenerator = state["rng"]
 	var policy := sanitize(raw_policy)
 	var prov: Dictionary = Province.territory(state)
@@ -68,7 +69,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var rivals := Province.rivals_turn(state, NewGame.sect_power(state))
 	for e in rivals["events"]:
 		events.append(e)
-	var exped := Province.explore(state, policy.get("explore", []))
+	var exped := Province.explore(state, policy.get("explore", []), dev["spent"])
 	for e in exped["events"]:
 		events.append(e)
 	var prov_end := Province.territory(state)

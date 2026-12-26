@@ -23,6 +23,10 @@ const RIVAL_SECTS := [
 ]
 
 
+## Sets the layout generator apart from the campaign generator, which uses the bare seed.
+const LAYOUT_SALT := 0x4E6562656C
+
+
 ## Build the starting province. Positions come from a radial layout (the sect at the
 ## centre, rivals in a ring around it) with a little seeded jitter, so the map looks the
 ## same for a given seed.
@@ -43,6 +47,21 @@ static func create(rng: RandomNumberGenerator) -> Dictionary:
 			"integrity": 1.0,
 		}
 	return {"sites": sites, "rivals": _make_rivals(), "finds": []}
+
+
+## The starting province for a campaign seed. The layout draws from a generator of its own,
+## so building the map never moves the campaign's generator and a seed keeps its disciples.
+static func create_for_seed(seed_value: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value ^ LAYOUT_SALT
+	return create(rng)
+
+
+## Give a state from before the province existed its map: the one a new game with the same
+## seed would have. Leaves any other state alone, and never touches the campaign's generator.
+static func ensure(state: Dictionary) -> void:
+	if not state.has("province"):
+		state["province"] = create_for_seed(int(state["seed"]))
 
 
 static func _s(id, name, kind, tier, spec, x, y, border, developed, owner) -> Dictionary:
@@ -173,17 +192,20 @@ static func developable(state: Dictionary) -> Array:
 
 
 ## Apply the player's chosen developments. Claims unowned border wilds for the sect and
-## deepens owned holdings, charging the treasury. Returns the events and the total spent;
-## the spent sum is booked as a ledger expense by the caller, so this does not touch the
-## treasury itself.
+## deepens owned holdings, as far as the treasury stretches. Each site is developed at most
+## once a year; unknown sites, rival ground and remote wilds are skipped. Returns the events
+## and the total spent; the spent sum is booked as a ledger expense by the caller, so this
+## does not touch the treasury itself.
 static func develop(state: Dictionary, claims: Array) -> Dictionary:
 	var prov: Dictionary = state["province"]
 	var events := []
 	var spent := 0.0
+	var can: Array = developable(state)
 	for sid in claims:
-		var site: Dictionary = prov["sites"].get(sid)
-		if site == null or not site["border"]:
+		if sid not in can:
 			continue
+		can.erase(sid)
+		var site: Dictionary = prov["sites"][sid]
 		var claiming: bool = site["owner"] == ""
 		var cost: float = dev_cost(site)
 		if state["treasury"] - spent < cost:
@@ -263,9 +285,11 @@ static func _new_find(prov: Dictionary, rng: RandomNumberGenerator, from_sid: St
 ## Send disciples into unclaimed border wilds. Each expedition costs stones; on a success it
 ## charts a hidden remote wild (bringing it within reach) or uncovers a new resource site
 ## the sect can claim. New sites are appended to province["sites"] and logged in
-## province["finds"]. The spent sum is booked as a ledger expense by the caller, so this
-## does not touch the treasury itself.
-static func explore(state: Dictionary, targets: Array) -> Dictionary:
+## province["finds"]. Each wild takes at most one expedition a year. `committed` is what the
+## year's development already spent from the treasury, so the two together never exceed it.
+## The spent sum is booked as a ledger expense by the caller, so this does not touch the
+## treasury itself.
+static func explore(state: Dictionary, targets: Array, committed := 0.0) -> Dictionary:
 	var prov: Dictionary = state["province"]
 	var rng: RandomNumberGenerator = state["rng"]
 	var events := []
@@ -278,8 +302,9 @@ static func explore(state: Dictionary, targets: Array) -> Dictionary:
 	for sid in sorted:
 		if sid not in can:
 			continue
+		can.erase(sid)
 		var cost: float = C.PROVINCE_EXPLORE_COST
-		if state["treasury"] - spent < cost:
+		if state["treasury"] - committed - spent < cost:
 			continue
 		spent += cost
 		var site: Dictionary = prov["sites"][sid]

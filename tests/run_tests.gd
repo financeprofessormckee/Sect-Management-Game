@@ -10,6 +10,21 @@ const NewGame := preload("res://sim/new_game.gd")
 
 var passed := 0
 var failed := 0
+var map_spy: MapSpy
+
+
+## The province map, recording what it draws so the markers can be checked without a window.
+class MapSpy extends "res://main.gd".ProvinceMapView:
+	var seat_marks := []
+	var outlines := []
+
+	func _draw_seat_mark(center: Vector2, r: float, edge: Color) -> void:
+		seat_marks.append(center)
+		super(center, r, edge)
+
+	func _draw_outline(pts: PackedVector2Array, edge: Color) -> void:
+		outlines.append(pts)
+		super(pts, edge)
 
 
 func _init() -> void:
@@ -20,11 +35,20 @@ func _init() -> void:
 	_check_province()
 	_check_exploration()
 	_check_rivals()
+	_check_province_orders()
+	_check_older_states()
+	_check_layout_generator()
 
 
-## The screens need a running scene tree, so they are checked on the first frame.
+## The screens need a running scene tree, so they are checked on the first frame. The map is
+## checked on the next one, once it has been drawn.
 func _process(_delta: float) -> bool:
-	_check_ui_loads()
+	if map_spy == null:
+		_check_ui_loads()
+		_check_planned_spending()
+		_add_map_spy()
+		return false
+	_check_map_drawing()
 	print("TOTAL: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 	return true
@@ -295,6 +319,67 @@ func _check_rivals() -> void:
 	ok(JSON.stringify(a["rivals"]) == JSON.stringify(b["rivals"]), "the rivals' power, renown and stance replay identically from the seed")
 
 
+## Orders the simulation must refuse or limit, whatever the screens allow: spending past the
+## treasury, unknown sites, rival ground, and the same site twice.
+func _check_province_orders() -> void:
+	# Development takes the whole treasury, so no expedition can be paid for.
+	var s := Sim.new_game(1)
+	s["treasury"] = 250.0
+	var p := Sim.default_policy(s)
+	p["claims"] = ["wild_0"]
+	p["explore"] = ["wild_1", "wild_2"]
+	var rep := Sim.advance_year(s, p)
+	var dev: float = rep["expenses"]["Territory development"]
+	var exped: float = rep["expenses"]["Exploration"]
+	ok(dev == 250.0 and exped == 0.0, "development and exploration together stay within the treasury (%d + %d of 250)" % [dev, exped])
+	# What development leaves over still pays for expeditions. Three wilds, so that the one
+	# the rivals may take first cannot decide the result.
+	s = Sim.new_game(1)
+	s["treasury"] = 400.0
+	p = Sim.default_policy(s)
+	p["claims"] = ["wild_0"]
+	p["explore"] = ["wild_1", "wild_2", "wild_3"]
+	rep = Sim.advance_year(s, p)
+	ok(rep["expenses"]["Exploration"] == 150.0, "exploration can spend exactly what development leaves")
+
+	s = Sim.new_game(1)
+	s["treasury"] = 5000.0
+	var sites: Dictionary = s["province"]["sites"]
+	var cost := Province.dev_cost(sites["wild_2"])
+	var res := Province.develop(s, ["missing", "wild_2"])
+	ok(res.get("spent", -1.0) == cost and sites["wild_2"]["owner"] == "sect", "an unknown site is skipped and the next order still goes through")
+	res = Province.develop(s, ["r0_hold", "remote_0"])
+	ok(res["spent"] == 0.0 and sites["r0_hold"]["developed"] == 1 and sites["r0_hold"]["owner"] == "r1", "orders on rival ground or uncharted wilds cost nothing and change nothing")
+	cost = Province.dev_cost(sites["wild_0"])
+	res = Province.develop(s, ["wild_0", "wild_0"])
+	ok(res["spent"] == cost and sites["wild_0"]["developed"] == 1, "a site ordered twice is developed once")
+	res = Province.explore(s, ["wild_1", "missing", "wild_1", "r0_hold", "seat"])
+	ok(res["spent"] == C.PROVINCE_EXPLORE_COST, "a wild ordered twice gets one expedition; unknown and owned sites get none")
+
+
+## A campaign from before the province existed gains its map before the year begins.
+func _check_older_states() -> void:
+	var s := Sim.new_game(1)
+	var p := Sim.default_policy(s)
+	s.erase("province")
+	p.erase("claims")
+	p.erase("explore")
+	var before: int = s["rng"].state
+	Province.ensure(s)
+	ok(s["rng"].state == before, "adding a missing province leaves the campaign generator alone")
+	ok(JSON.stringify(s["province"]) == JSON.stringify(Sim.new_game(1)["province"]), "a missing province becomes the map a new game would have")
+	s.erase("province")
+	var rep := Sim.advance_year(s, p)
+	ok(s["year"] == 2 and absf(rep.get("check", 1.0)) < 0.01, "a state without a province plays a full, balanced year")
+
+
+## The map has its own generator, so a seed starts with the disciples it had before the map.
+func _check_layout_generator() -> void:
+	var s := Sim.new_game(1)
+	ok(s["disciples"][0]["name"] == "Hedwig of House Aster" and s["rng"].state == -1161337399844476977, "building the map leaves a seed's starting disciples unchanged")
+	ok(JSON.stringify(s["province"]) != JSON.stringify(Sim.new_game(2)["province"]), "a different seed lays out a different map")
+
+
 ## The rival id pursuing a given aim, or "" if none.
 func _rival_aim(prov: Dictionary, aim: String) -> String:
 	for rid in prov["rivals"]:
@@ -321,6 +406,42 @@ func _rival_campaign(seed_value: int, years: int) -> Dictionary:
 		if s["game_over"] != "":
 			break
 	return {"history": s["history"], "rivals": s["province"]["rivals"], "worst_check": worst, "raids": raids, "seizures": seizures, "claims": claims}
+
+
+## Planned spending on the Budget tab counts claims, and a wild is claimed or explored, not both.
+func _check_planned_spending() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = Sim.new_game(1)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	ok(not main.projection.text.contains("Territory"), "no territory spending is planned before a claim")
+	main.claim_boxes["wild_0"].button_pressed = true
+	ok(main.projection.text.contains("Territory 250 stones"), "planned spending includes a claim")
+	main.explore_boxes["wild_0"].button_pressed = true
+	ok(main.policy["claims"].is_empty() and main.policy["explore"] == ["wild_0"] and not main.projection.text.contains("Territory"), "exploring a wild clears its claim")
+	main.claim_boxes["wild_0"].button_pressed = true
+	ok(main.policy["claims"] == ["wild_0"] and main.policy["explore"].is_empty() and not main.projection.text.contains("Exploration"), "claiming a wild clears its expedition")
+	main.queue_free()
+
+
+func _add_map_spy() -> void:
+	map_spy = MapSpy.new()
+	map_spy.size = Vector2(1000, 700)
+	map_spy.nodes = [
+		{"x": 500.0, "y": 350.0, "name": "Seat", "fill": Color.BROWN, "edge": Color.GOLD, "kind": "seat", "border": true},
+		{"x": 700.0, "y": 350.0, "name": "Wild", "fill": Color.GRAY, "edge": Color.WHITE, "kind": "wild", "border": true},
+	]
+	root.add_child(map_spy)
+
+
+func _check_map_drawing() -> void:
+	ok(map_spy.seat_marks.size() == 2 and map_spy.seat_marks[0] == Vector2(500, 350), "the seat's square is drawn on the map as well as in the key")
+	var closed := map_spy.outlines.size() == 2
+	for pts in map_spy.outlines:
+		if pts.size() != 5 or pts[0] != pts[4]:
+			closed = false
+	ok(closed, "diamond outlines are closed on all four sides")
 
 
 func _check_ui_loads() -> void:

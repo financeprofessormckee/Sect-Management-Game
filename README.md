@@ -24,7 +24,7 @@ The demo cannot save. Closing or reloading the tab ends your game.
 ## Known problems
 
 - The names of people and houses are placeholders.
-- There is no map, exploration or story yet.
+- There is no story yet.
 - Running the sect passively ends in debt after about 25 years.
 - Contribution points lose value late in the game.
 - The screens are bare.
@@ -53,7 +53,7 @@ After the first import (`godot --headless --path . --editor --import`), run:
 godot --headless --path . --script res://tests/run_tests.gd
 ```
 
-Expect `TOTAL: 16 passed, 0 failed`. To watch a scripted player for 30 years, run `res://tests/agent/playtest.gd` the same way with `-- --strategy=steward --seed=1`.
+Expect `TOTAL: 80 passed, 0 failed`. To watch a scripted player for 30 years, run `res://tests/agent/playtest.gd` the same way with `-- --strategy=steward --seed=1`.
 
 ## Contributing
 

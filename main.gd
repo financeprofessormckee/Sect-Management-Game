@@ -262,7 +262,7 @@ func _refresh_province() -> void:
 		var cb := CheckBox.new()
 		var verb := "Claim" if site["owner"] == "" else "Deepen"
 		cb.text = "%s %s — %d stones" % [verb, site["name"], roundi(Province.dev_cost(site))]
-		cb.toggled.connect(func(_on): _read_inputs())
+		cb.toggled.connect(func(on): _choose_site(explore_boxes, sid, on))
 		cb.set_pressed_no_signal(sid in policy["claims"])
 		claim_boxes[sid] = cb
 		frontier_box.add_child(cb)
@@ -278,7 +278,7 @@ func _refresh_province() -> void:
 		var site: Dictionary = prov["sites"][sid]
 		var cb := CheckBox.new()
 		cb.text = "%s — %d stones" % [site["name"], int(C.PROVINCE_EXPLORE_COST)]
-		cb.toggled.connect(func(_on): _read_inputs())
+		cb.toggled.connect(func(on): _choose_site(claim_boxes, sid, on))
 		cb.set_pressed_no_signal(sid in policy["explore"])
 		explore_boxes[sid] = cb
 		explore_box.add_child(cb)
@@ -298,6 +298,13 @@ func _refresh_province() -> void:
 		it.set_text(1, _aim_name(r.get("aim", "")))
 		it.set_text(2, "%0.1f" % float(r.get("power", 1.0)))
 		it.set_text(3, "%0.1f" % float(r.get("prestige", 0.0)))
+
+
+## A wild is either claimed or explored in a year, so ticking one box clears its twin in `other`.
+func _choose_site(other: Dictionary, sid: String, on: bool) -> void:
+	if on and other.has(sid):
+		other[sid].set_pressed_no_signal(false)
+	_read_inputs()
 
 
 ## Fill and edge colour for a site, by who holds it.
@@ -408,6 +415,11 @@ func _update_projection() -> void:
 	var last: Dictionary = state["last_report"]
 	var income: float = last.get("totals", {}).get("income", 0.0)
 	var t := "Planned: halls %d, stipends %d, restock %d, recruits %d stones." % [spend, stipends, policy["restock"], policy["recruits"] * C.RECRUIT_COST]
+	var claim_cost := 0.0
+	for sid in policy["claims"]:
+		claim_cost += Province.dev_cost(state["province"]["sites"][sid])
+	if claim_cost > 0.0:
+		t += "  Territory %d stones." % roundi(claim_cost)
 	var explore_cost: float = policy["explore"].size() * C.PROVINCE_EXPLORE_COST
 	if explore_cost > 0.0:
 		t += "  Exploration %d stones." % int(explore_cost)
@@ -594,6 +606,8 @@ class ProvinceMapView extends Control:
 			var shape: int = _site_shape(n.get("kind", "wild"), n.get("border", false))
 			var r: float = _site_radius(shape, n.get("kind", "wild") == "seat")
 			_draw_shape(Vector2(nx, ny), r, shape, fill, edge)
+			if n.get("kind", "wild") == "seat":
+				_draw_seat_mark(Vector2(nx, ny), r, edge)
 			var label := str(n["name"])
 			draw_string(ThemeDB.fallback_font, Vector2(nx + r + 3, ny + 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, edge)
 		_draw_legend()
@@ -626,17 +640,34 @@ class ProvinceMapView extends Control:
 				draw_circle(center, r, fill)
 				draw_circle(center, r, edge, false, 2.0)
 			_SHAPE_DIAMOND:
-				var pts := PackedVector2Array([
-					Vector2(center.x, center.y - r),
-					Vector2(center.x + r, center.y),
-					Vector2(center.x, center.y + r),
-					Vector2(center.x - r, center.y),
-				])
+				var pts := _diamond(center, r)
 				draw_colored_polygon(pts, fill)
-				draw_polyline(pts, edge, 2.0)
+				pts.append(pts[0])   # back to the start, so the outline has all four sides
+				_draw_outline(pts, edge)
 			_SHAPE_DOT:
 				draw_circle(center, r, fill)
 				draw_circle(center, r, edge, false, 1.5)
+
+
+	func _diamond(center: Vector2, r: float) -> PackedVector2Array:
+		return PackedVector2Array([
+			Vector2(center.x, center.y - r),
+			Vector2(center.x + r, center.y),
+			Vector2(center.x, center.y + r),
+			Vector2(center.x - r, center.y),
+		])
+
+
+	func _draw_outline(pts: PackedVector2Array, edge: Color) -> void:
+		draw_polyline(pts, edge, 2.0)
+
+
+	## The square inset that marks a capital, on the map and in the key.
+	func _draw_seat_mark(center: Vector2, r: float, edge: Color) -> void:
+		var sq := r * 0.45
+		var box := Rect2(center - Vector2(sq, sq), Vector2(sq, sq) * 2.0)
+		draw_rect(box, Color(0.05, 0.05, 0.07, 0.9))
+		draw_rect(box, edge, false, 2.0)
 
 
 	func _draw_legend() -> void:
@@ -667,9 +698,6 @@ class ProvinceMapView extends Control:
 				r = 4.0
 			_draw_shape(Vector2(cx, cy), r, shape, fill, edge)
 			if is_seat:
-				# The square inset that marks a capital on the map, drawn in the key too.
-				var sq := r * 0.45
-				draw_rect(Rect2(Vector2(cx - sq, cy - sq), Vector2(sq * 2.0, sq * 2.0)), Color(0.05, 0.05, 0.07, 0.9))
-				draw_rect(Rect2(Vector2(cx - sq, cy - sq), Vector2(sq * 2.0, sq * 2.0)), edge, false, 2.0)
+				_draw_seat_mark(Vector2(cx, cy), r, edge)
 			draw_string(ThemeDB.fallback_font, Vector2(bx + bg_pad + sw + 4, y + 15), entry["label"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.88, 0.88, 0.9))
 			y += row_h

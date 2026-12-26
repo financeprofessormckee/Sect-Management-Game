@@ -39,7 +39,7 @@ static func create(seed_value: int) -> Dictionary:
 		"history": [],
 		"game_over": "",
 		"last_report": {},
-		"province": Province.create(rng),
+		"province": Province.create_for_seed(seed_value),
 	}
 	for r in START_ROSTER.size():
 		var spec: Array = START_ROSTER[r]
