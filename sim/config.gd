@@ -135,3 +135,14 @@ const PROVINCE_DEV_STEP := 0.4     # each further level costs this fraction more
 const PROVINCE_EXPLORE_COST := 150.0   # stones an expedition into one border wild costs
 const PROVINCE_FIND_CHANCE := 0.7      # chance an expedition turns up something notable
 const PROVINCE_REVEAL_SHARE := 0.5     # of successes, this share charts a remote wild vs. a find
+
+## Rivals (large build, milestone 3). Five rival sects act on their own aim once a year:
+## the raiders damage holdings, the developers and expansionists take ground, the
+## prestige-seekers build renown, and the courtly ones shift their stance toward the sect.
+## They never touch the sect's treasury, so the ledger still ties out.
+const RIVAL_RAID_DMG := 0.35         # integrity a raid strips from the holding it hits
+const RIVAL_RAID_SEIZE := 0.12       # at or below this integrity a raid can seize the holding
+const RIVAL_RAID_DEFENSE := 0.45     # how far the sect's share of power blunts a raid
+const RIVAL_DEVELOP_GAIN := 0.03     # power a rival gains when it develops, expands or raids
+const RIVAL_PRESTIGE_GAIN := 0.6     # prestige a year from the prestige aim
+const RIVAL_QUIET_CHANCE := 0.5      # a quiet aim (develop/prestige/court) reports each year

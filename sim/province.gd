@@ -290,6 +290,169 @@ static func explore(state: Dictionary, targets: Array) -> Dictionary:
 	return {"events": events, "spent": spent, "finds": finds, "revealed": revealed}
 
 
+## Each rival sect takes its turn once a year, pursuing its own aim: the raiders damage the
+## sect's holdings, the developers and expansionists seize ground, the prestige-seekers build
+## renown, and the courtly ones shift their stance toward the sect. Every choice and every
+## draw of chance comes from state["rng"], so a campaign with rivals replays exactly. Rivals
+## never touch the sect's treasury, so the ledger still ties out. sect_power is the sect's
+## strength as the sect counts it, used to resolve raids. Returns the events and a tally of
+## what the rivals did this year.
+static func rivals_turn(state: Dictionary, sect_power: float) -> Dictionary:
+	var prov: Dictionary = state["province"]
+	var rng: RandomNumberGenerator = state["rng"]
+	var events := []
+	var raided := 0
+	var seized := 0
+	var claimed := 0
+	for rid in _rival_ids(prov):
+		var r: Dictionary = prov["rivals"].get(rid)
+		if r == null:
+			continue
+		match r.get("aim", ""):
+			"raid":
+				var rc: int = _rival_raid(prov, r, sect_power, events, rng)
+				if rc >= 1:
+					raided += 1
+				if rc == 2:
+					seized += 1
+			"develop":
+				_rival_develop(prov, r, events, rng)
+			"prestige":
+				_rival_prestige(prov, r, events, rng)
+			"expand":
+				claimed += _rival_expand(prov, r, events, rng)
+			"court":
+				_rival_court(prov, r, events, rng)
+	return {"events": events, "raided": raided, "seized": seized, "claimed": claimed}
+
+
+## Rival ids in a fixed order, so a year resolves the same way every time.
+static func _rival_ids(prov: Dictionary) -> Array:
+	var out := []
+	for rid in prov["rivals"]:
+		out.append(rid)
+	out.sort()
+	return out
+
+
+## The developed holdings the sect holds, cheapest to hit. The seat is included but never
+## seized.
+static func _sect_holdings(prov: Dictionary) -> Array:
+	var out := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		if site["owner"] == "sect" and int(site.get("developed", 0)) > 0:
+			out.append(sid)
+	out.sort()
+	return out
+
+
+## The raiders (e.g. the Crimson March) strike a sect holding and damage its integrity, so it
+## yields less next year. A holding driven to ruin can be seized outright. The sect's share of
+## the combined power blunts the blow.
+static func _rival_raid(prov: Dictionary, r: Dictionary, sect_power: float, events: Array, rng: RandomNumberGenerator) -> int:
+	var holdings := _sect_holdings(prov)
+	if holdings.is_empty():
+		return 0
+	var sid: String = holdings[rng.randi_range(0, holdings.size() - 1)]
+	var site: Dictionary = prov["sites"][sid]
+	var power: float = float(r.get("power", 1.0))
+	var defense: float = sect_power / maxf(1.0, sect_power + power)
+	var dmg: float = C.RIVAL_RAID_DMG * (1.0 - C.RIVAL_RAID_DEFENSE * defense)
+	dmg = clampf(dmg, 0.05, C.RIVAL_RAID_DMG)
+	var integ: float = maxf(0.0, float(site.get("integrity", 1.0)) - dmg)
+	if sid == "seat":
+		integ = maxf(integ, 0.2)   # the fortified capital can be bloodied but not broken
+	if integ <= C.RIVAL_RAID_SEIZE and sid != "seat":
+		site["owner"] = r["id"]
+		site["kind"] = "holding"
+		site["developed"] = maxi(1, int(site.get("developed", 0)))
+		site["integrity"] = 0.5
+		var owned := Array(r.get("owned", []))
+		if sid not in owned:
+			owned.append(sid)
+			r["owned"] = owned
+		r["power"] = power * (1.0 + C.RIVAL_DEVELOP_GAIN)
+		events.append("%s overran %s; the sect lost the holding." % [r["name"], site["name"]])
+		return 2
+	site["integrity"] = integ
+	r["power"] = power * (1.0 + C.RIVAL_DEVELOP_GAIN * 0.5)
+	events.append("%s raided %s; its integrity falls to %d%%." % [r["name"], site["name"], int(integ * 100.0)])
+	return 1
+
+
+## The developers (e.g. the Silver Compact) deepen one of their own holdings, growing richer
+## and stronger without taking new ground.
+static func _rival_develop(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> void:
+	var owned := _rival_holdings(prov, r["id"])
+	if owned.is_empty():
+		return
+	var sid: String = owned[rng.randi_range(0, owned.size() - 1)]
+	var site: Dictionary = prov["sites"][sid]
+	site["developed"] = int(site.get("developed", 0)) + 1
+	site["integrity"] = 1.0
+	r["power"] = float(r.get("power", 1.0)) * (1.0 + C.RIVAL_DEVELOP_GAIN)
+	if rng.randf() < C.RIVAL_QUIET_CHANCE:
+		events.append("%s deepened %s; its rents and work grow." % [r["name"], site["name"]])
+
+
+## The prestige-seekers (e.g. the Pale Choir) build renown and the influence it buys. They
+## take no ground this year, but their growing name draws strength.
+static func _rival_prestige(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> void:
+	r["prestige"] = float(r.get("prestige", 0.0)) + C.RIVAL_PRESTIGE_GAIN * rng.randf_range(0.6, 1.4)
+	r["power"] = float(r.get("power", 1.0)) * (1.0 + C.RIVAL_DEVELOP_GAIN * 0.5)
+	if rng.randf() < C.RIVAL_QUIET_CHANCE:
+		events.append("%s's renown spreads through the province." % r["name"])
+
+
+## The expansionists (e.g. the Iron Covenant) seize an unclaimed border wild within reach,
+## planting a holding there and racing the sect for the frontier.
+static func _rival_expand(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> int:
+	var wilds := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		if site["border"] and site["owner"] == "" and int(site.get("developed", 0)) == 0:
+			wilds.append(sid)
+	wilds.sort()
+	if wilds.is_empty():
+		return 0
+	var sid: String = wilds[rng.randi_range(0, wilds.size() - 1)]
+	var site: Dictionary = prov["sites"][sid]
+	site["owner"] = r["id"]
+	site["kind"] = "holding"
+	site["developed"] = 1
+	site["integrity"] = 1.0
+	var owned := Array(r.get("owned", []))
+	if sid not in owned:
+		owned.append(sid)
+		r["owned"] = owned
+	r["power"] = float(r.get("power", 1.0)) * (1.0 + C.RIVAL_DEVELOP_GAIN)
+	events.append("%s claimed %s and planted a holding there." % [r["name"], site["name"]])
+	return 1
+
+
+## The courtly ones (e.g. the Gilded See) work the hall of princes: their stance toward the
+## sect warms or cools. A warm stance keeps their envoys friendly; a cold one leaves them
+## ready to side against the sect. This sets the ground for later diplomacy.
+static func _rival_court(prov: Dictionary, r: Dictionary, events: Array, rng: RandomNumberGenerator) -> void:
+	var stance: float = clampf(float(r.get("stance", 0.0)) + rng.randf_range(-0.15, 0.2), -1.0, 1.0)
+	r["stance"] = stance
+	# A sect strong enough to be worth courting nudges them warmer.
+	if rng.randf() < C.RIVAL_QUIET_CHANCE:
+		events.append("%s's envoys grow %s with the sect." % [r["name"], "warmer" if stance >= 0.0 else "colder"])
+
+
+## A rival's developed holdings, for developing or raiding.
+static func _rival_holdings(prov: Dictionary, rival_id: String) -> Array:
+	var out := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		if site["owner"] == rival_id and int(site.get("developed", 0)) > 0:
+			out.append(sid)
+	out.sort()
+	return out
+
+
 ## Names of the sites a rival owns, for the map and reports.
 static func rival_owned_ids(state: Dictionary, rival_id: String) -> Array:
 	var prov: Dictionary = state["province"]

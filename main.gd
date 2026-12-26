@@ -28,6 +28,7 @@ var province_header: Label
 var claim_boxes := {}
 var explore_box: VBoxContainer
 var explore_boxes := {}
+var rivals_tree: Tree
 
 
 func _ready() -> void:
@@ -185,6 +186,7 @@ func _build_province() -> void:
 	owned_tree = Tree.new()
 	owned_tree.columns = 4
 	owned_tree.column_titles_visible = true
+	owned_tree.custom_minimum_size = Vector2(0, 120)
 	owned_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	for i in 4:
 		owned_tree.set_column_title(i, ["Site", "Rent", "Herb", "Ore"][i])
@@ -205,6 +207,21 @@ func _build_province() -> void:
 	side.add_child(enote)
 	explore_box = VBoxContainer.new()
 	side.add_child(explore_box)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("Rival sects"))
+	var rnote := Label.new()
+	rnote.text = "Five rival sects pursue their own aims each year: they raid your holdings, seize wilds, deepen their ground, build renown, and court the province."
+	rnote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rnote.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+	side.add_child(rnote)
+	rivals_tree = Tree.new()
+	rivals_tree.columns = 4
+	rivals_tree.column_titles_visible = true
+	for i in 4:
+		rivals_tree.set_column_title(i, ["Sect", "Aim", "Power", "Renown"][i])
+	rivals_tree.custom_minimum_size = Vector2(0, 160)
+	rivals_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_child(rivals_tree)
 
 
 ## Paints the map and refreshes the holdings list and the develop checkboxes.
@@ -267,6 +284,20 @@ func _refresh_province() -> void:
 		explore_box.add_child(cb)
 	if exp.size() == 0:
 		explore_box.add_child(_label("Nothing left to explore here yet."))
+	# Fill the rival sects table from their current standing.
+	rivals_tree.clear()
+	var rroot := rivals_tree.create_item()
+	var rids := []
+	for rid in prov["rivals"]:
+		rids.append(rid)
+	rids.sort()
+	for rid in rids:
+		var r: Dictionary = prov["rivals"][rid]
+		var it := rivals_tree.create_item(rroot)
+		it.set_text(0, r["name"])
+		it.set_text(1, _aim_name(r.get("aim", "")))
+		it.set_text(2, "%0.1f" % float(r.get("power", 1.0)))
+		it.set_text(3, "%0.1f" % float(r.get("prestige", 0.0)))
 
 
 ## Fill and edge colour for a site, by who holds it.
@@ -285,6 +316,17 @@ func _owner_color(owner: String) -> Array:
 		"r5":
 			return [Color(0.5, 0.4, 0.15), Color(0.9, 0.75, 0.45)]
 	return [Color(0.29, 0.29, 0.32), Color(0.56, 0.56, 0.6)]
+
+
+## Plain name for a rival's aim, for the rival sects table.
+func _aim_name(aim: String) -> String:
+	match aim:
+		"raid": return "Raid"
+		"develop": return "Develop"
+		"prestige": return "Prestige"
+		"expand": return "Expand"
+		"court": return "Court"
+	return aim
 
 
 func _grid(title: String, cols: int) -> GridContainer:

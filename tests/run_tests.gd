@@ -6,6 +6,7 @@ extends SceneTree
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Province := preload("res://sim/province.gd")
+const NewGame := preload("res://sim/new_game.gd")
 
 var passed := 0
 var failed := 0
@@ -18,6 +19,7 @@ func _init() -> void:
 	_check_soft_resistance()
 	_check_province()
 	_check_exploration()
+	_check_rivals()
 
 
 ## The screens need a running scene tree, so they are checked on the first frame.
@@ -195,6 +197,130 @@ func _prov_expand(seed_value: int, years: int) -> Dictionary:
 				p["claims"].append(sid)
 		Sim.advance_year(s, p)
 	return s
+
+
+## The rival sects (milestone 3): each pursues its own aim once a year -- the raiders damage
+## or seize holdings, the developers deepen their ground, the expansionists take wilds, the
+## prestige-seekers build renown, and the courtly ones shift their stance -- deterministically
+## and without ever touching the sect treasury, so the ledger still ties out.
+func _check_rivals() -> void:
+	# The raiders strike a sect holding and leave it damaged. In a fresh game the seat is the
+	# one developed holding, so it is raided and bloodied (but never seized).
+	var s := Sim.new_game(1)
+	var seat: Dictionary = s["province"]["sites"]["seat"]
+	var before := float(seat["integrity"])
+	var res := Province.rivals_turn(s, NewGame.sect_power(s))
+	ok(res["raided"] >= 1, "the raiders strike the sect's holdings (%d raid(s))" % res["raided"])
+	ok(float(seat["integrity"]) < before, "a raid leaves a holding bloodied (%.2f -> %.2f)" % [before, float(seat["integrity"])])
+
+	# A holding driven to ruin changes hands. Isolate one non-seat holding as the only target.
+	var s2 := Sim.new_game(11)
+	var prov2: Dictionary = s2["province"]
+	prov2["sites"] = {
+		"seat": {"id": "seat", "name": "the seat", "kind": "seat", "owner": "sect", "border": true, "developed": 0, "integrity": 1.0},
+		"hold": {"id": "hold", "name": "a border holding", "kind": "holding", "owner": "sect", "border": true, "developed": 1, "integrity": 0.13},
+	}
+	var treasury: float = s2["treasury"]
+	var res2 := Province.rivals_turn(s2, 1000.0)
+	ok(s2["province"]["sites"]["hold"]["owner"] == "r1", "a holding ruined by raids is seized by the raiders")
+	ok(s2["province"]["sites"]["hold"]["kind"] == "holding", "a seized holding stays a holding")
+	ok(s2["treasury"] == treasury, "rivals never touch the sect treasury")
+
+	# The expansionists seize an unclaimed border wild. Leave one wild as the only free one.
+	var s3 := Sim.new_game(12)
+	var prov3: Dictionary = s3["province"]
+	var wild_id := ""
+	for sid in prov3["sites"]:
+		var site: Dictionary = prov3["sites"][sid]
+		if site["border"] and site["owner"] == "" and int(site["developed"]) == 0:
+			wild_id = sid
+			break
+	ok(wild_id != "", "there is an unclaimed border wild to contest")
+	var keep := {}
+	for sid in prov3["sites"]:
+		var site: Dictionary = prov3["sites"][sid]
+		if not (site["border"] and site["owner"] == "" and int(site["developed"]) == 0 and sid != wild_id):
+			keep[sid] = prov3["sites"][sid]
+	prov3["sites"] = keep
+	var res3 := Province.rivals_turn(s3, NewGame.sect_power(s3))
+	ok(res3["claimed"] >= 1, "the expansionists claim a border wild (%d)" % res3["claimed"])
+	ok(s3["province"]["sites"][wild_id]["owner"] == "r4", "the expansionist rival took the wild")
+
+	# The developers deepen their own ground, and the prestige-seekers build renown.
+	var s4 := Sim.new_game(14)
+	var prov4: Dictionary = s4["province"]
+	var dev_id: String = _rival_aim(prov4, "develop")
+	var pre_id: String = _rival_aim(prov4, "prestige")
+	var dev_before := 0
+	for sid in Province.rival_owned_ids(s4, dev_id):
+		dev_before = maxi(dev_before, int(prov4["sites"][sid]["developed"]))
+	var pre_before := float(prov4["rivals"][pre_id]["prestige"])
+	Province.rivals_turn(s4, NewGame.sect_power(s4))
+	var dev_after := 0
+	for sid in Province.rival_owned_ids(s4, dev_id):
+		dev_after = maxi(dev_after, int(prov4["sites"][sid]["developed"]))
+	ok(dev_after > dev_before, "the developers deepen a holding (%d -> %d)" % [dev_before, dev_after])
+	ok(float(prov4["rivals"][pre_id]["prestige"]) > pre_before, "the prestige-seekers build renown")
+
+	# The courtly rival's stance drifts over a few years.
+	var s5 := Sim.new_game(15)
+	var prov5: Dictionary = s5["province"]
+	var court_id: String = _rival_aim(prov5, "court")
+	var moved := false
+	for i in 5:
+		var sb := float(prov5["rivals"][court_id]["stance"])
+		Province.rivals_turn(s5, NewGame.sect_power(s5))
+		if absf(float(prov5["rivals"][court_id]["stance"]) - sb) > 0.001:
+			moved = true
+	ok(moved, "the courtly rival's stance shifts over time")
+
+	# A rival year on a province whose rivals predate milestone 3 (missing newer fields) still
+	# runs, so an older save loads.
+	var s6 := Sim.new_game(16)
+	for rid in s6["province"]["rivals"]:
+		var r: Dictionary = s6["province"]["rivals"][rid]
+		r.erase("stance")
+		r.erase("prestige")
+	var res6 := Province.rivals_turn(s6, NewGame.sect_power(s6))
+	ok(res6.has("events"), "rivals_turn tolerates rivals missing newer fields")
+
+	# A whole campaign with rivals active replays identically and keeps the ledger balanced.
+	var a := _rival_campaign(6, 20)
+	var b := _rival_campaign(6, 20)
+	ok(JSON.stringify(a["history"]) == JSON.stringify(b["history"]), "a campaign with rivals replays identically")
+	ok(a["worst_check"] < 0.01, "the ledger ties out every year with rivals active (worst %.4f)" % a["worst_check"])
+	ok(a["raids"] > 0, "the raiders act over a campaign (%d raid(s))" % a["raids"])
+	# The whole rival standing -- not just the history row -- must replay identically, so the
+	# renown and stance the table shows come from the seed and not the engine's global RNG.
+	ok(JSON.stringify(a["rivals"]) == JSON.stringify(b["rivals"]), "the rivals' power, renown and stance replay identically from the seed")
+
+
+## The rival id pursuing a given aim, or "" if none.
+func _rival_aim(prov: Dictionary, aim: String) -> String:
+	for rid in prov["rivals"]:
+		if prov["rivals"][rid].get("aim", "") == aim:
+			return rid
+	return ""
+
+
+## Play years with a passive sect (no claims, no exploration) so the rivals have the frontier
+## to themselves; returns the replay history, the worst ledger gap, and the rival tally.
+func _rival_campaign(seed_value: int, years: int) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	var worst := 0.0
+	var raids := 0
+	var seizures := 0
+	var claims := 0
+	for y in years:
+		var p := Sim.default_policy(s)
+		var rep := Sim.advance_year(s, p)
+		worst = maxf(worst, absf(rep["check"]))
+		raids += rep["province"]["raided"]
+		seizures += rep["province"]["seized"]
+		claims += rep["province"]["claimed"]
+		if s["game_over"] != "":
+			break
+	return {"history": s["history"], "rivals": s["province"]["rivals"], "worst_check": worst, "raids": raids, "seizures": seizures, "claims": claims}
 
 
 func _check_ui_loads() -> void:
