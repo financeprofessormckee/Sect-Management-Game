@@ -211,7 +211,7 @@ func _refresh_province() -> void:
 	map_view.queue_redraw()
 	var t := Province.territory(state)
 	province_header.text = "Mission cap ×%.2f   ·   Rent %d stones/yr   ·   %d holdings   ·   Treasury %d stones" % [
-		1.0 + t["mission"] * C.PROVINCE_MISSION_PER_YIELD, roundi(t["rent"]), t["owned"].size(), roundi(state["treasury"])]
+		Province.mission_cap_mult(state), roundi(t["rent"]), t["owned"].size(), roundi(state["treasury"])]
 	owned_tree.clear()
 	var root := owned_tree.create_item()
 	var owned_sorted: Array = t["owned"].duplicate()

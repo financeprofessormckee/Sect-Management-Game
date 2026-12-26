@@ -28,7 +28,7 @@ static func create(rng: RandomNumberGenerator) -> Dictionary:
 			"developed": s["developed"],
 			"integrity": 1.0,
 		}
-	return {"sites": sites, "rivals": _make_rivals(rng), "finds": []}
+	return {"sites": sites, "rivals": _make_rivals(), "finds": []}
 
 
 static func _s(id, name, kind, tier, spec, x, y, border, developed, owner) -> Dictionary:
@@ -69,7 +69,7 @@ static func _layout(rng: RandomNumberGenerator) -> Array:
 	return out
 
 
-static func _make_rivals(rng: RandomNumberGenerator) -> Dictionary:
+static func _make_rivals() -> Dictionary:
 	var rnames := ["the Crimson March", "the Silver Compact", "the Pale Choir", "the Iron Covenant", "the Gilded See"]
 	var raims := ["raid", "develop", "prestige", "expand", "court"]
 	var rivals := {}
