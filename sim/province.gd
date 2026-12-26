@@ -190,6 +190,106 @@ static func develop(state: Dictionary, claims: Array) -> Dictionary:
 	return {"events": events, "spent": spent}
 
 
+## Border wilds worth an expedition: unclaimed, undeveloped, and not already a find.
+## Remote wilds stay out of reach until charted; owned or claimed sites are already known.
+static func explorable(state: Dictionary) -> Array:
+	var prov: Dictionary = state["province"]
+	var out := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		if not site["border"]:
+			continue
+		if site["owner"] != "" or int(site["developed"]) > 0:
+			continue
+		if site.get("found", false):
+			continue
+		out.append(sid)
+	out.sort()
+	return out
+
+
+## Remote wilds still hidden from the map (border false), for exploration to reveal.
+static func _uncharted_remotes(prov: Dictionary) -> Array:
+	var out := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		if not site["border"] and site["owner"] == "" and int(site["developed"]) == 0:
+			out.append(sid)
+	out.sort()
+	return out
+
+
+## A fresh resource site uncovered by exploring: a claimable wild placed near the
+## expedition's origin, with a seeded name, tier and specialty.
+static func _new_find(prov: Dictionary, rng: RandomNumberGenerator, from_sid: String) -> Dictionary:
+	var names := ["a buried spirit vein", "an abandoned herb garden", "an exposed ore lode", "a ruined watchtower", "a spirit-washed grove", "a collapsed mine adit", "a salt pan", "a beast-haunted fen", "an old battle-mound", "a jade spring"]
+	var specs := ["vein", "herbs", "ore", "bounty", "mixed"]
+	var spec: String = specs[rng.randi_range(0, specs.size() - 1)]
+	var tier := rng.randi_range(1, 2)
+	var id := "find_1"
+	var n := 1
+	while prov["sites"].has(id):
+		n += 1
+		id = "find_%d" % n
+	var base: Dictionary = prov["sites"][from_sid]
+	var site := {
+		"id": id,
+		"name": names[rng.randi_range(0, names.size() - 1)],
+		"kind": "wild",
+		"tier": tier,
+		"specialty": spec,
+		"x": float(base["x"]) + rng.randf_range(-40.0, 40.0),
+		"y": float(base["y"]) + rng.randf_range(-40.0, 40.0),
+		"border": true,
+		"developed": 0,
+		"owner": "",
+		"found": true,
+		"integrity": 1.0,
+	}
+	return {"id": id, "name": site["name"], "specialty": spec, "tier": tier, "site": site}
+
+
+## Send disciples into unclaimed border wilds. Each expedition costs stones; on a success it
+## charts a hidden remote wild (bringing it within reach) or uncovers a new resource site
+## the sect can claim. New sites are appended to province["sites"] and logged in
+## province["finds"]. The spent sum is booked as a ledger expense by the caller, so this
+## does not touch the treasury itself.
+static func explore(state: Dictionary, targets: Array) -> Dictionary:
+	var prov: Dictionary = state["province"]
+	var rng: RandomNumberGenerator = state["rng"]
+	var events := []
+	var spent := 0.0
+	var finds := []
+	var revealed := []
+	var can: Array = explorable(state)
+	var sorted: Array = targets.duplicate()
+	sorted.sort()
+	for sid in sorted:
+		if sid not in can:
+			continue
+		var cost: float = C.PROVINCE_EXPLORE_COST
+		if state["treasury"] - spent < cost:
+			continue
+		spent += cost
+		var site: Dictionary = prov["sites"][sid]
+		if rng.randf() < C.PROVINCE_FIND_CHANCE:
+			var remotes := _uncharted_remotes(prov)
+			if remotes.size() > 0 and rng.randf() < C.PROVINCE_REVEAL_SHARE:
+				var target_id: String = remotes[rng.randi_range(0, remotes.size() - 1)]
+				prov["sites"][target_id]["border"] = true
+				revealed.append(target_id)
+				events.append("Disciples pushing out of %s charted %s; it now lies within reach." % [site["name"], prov["sites"][target_id]["name"]])
+			else:
+				var find := _new_find(prov, rng, sid)
+				prov["sites"][find["id"]] = find["site"]
+				prov["finds"].append({"id": find["id"], "name": find["name"], "specialty": find["specialty"], "tier": find["tier"], "from": sid})
+				finds.append(find["id"])
+				events.append("Exploring out from %s, disciples uncovered %s — a %s site now open to claim." % [site["name"], find["name"], find["specialty"]])
+		else:
+			events.append("An expedition into %s returned with nothing to show." % site["name"])
+	return {"events": events, "spent": spent, "finds": finds, "revealed": revealed}
+
+
 ## Names of the sites a rival owns, for the map and reports.
 static func rival_owned_ids(state: Dictionary, rival_id: String) -> Array:
 	var prov: Dictionary = state["province"]

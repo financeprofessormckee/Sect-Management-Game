@@ -146,4 +146,5 @@ static func default_policy(state: Dictionary) -> Dictionary:
 		"repay": 0.0,
 		"restock": 0.0,
 		"claims": [],
+		"explore": [],
 	}

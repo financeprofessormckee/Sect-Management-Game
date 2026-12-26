@@ -26,6 +26,8 @@ var owned_tree: Tree
 var frontier_box: VBoxContainer
 var province_header: Label
 var claim_boxes := {}
+var explore_box: VBoxContainer
+var explore_boxes := {}
 
 
 func _ready() -> void:
@@ -195,6 +197,14 @@ func _build_province() -> void:
 	side.add_child(note)
 	frontier_box = VBoxContainer.new()
 	side.add_child(frontier_box)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("Exploration — send disciples into the wilds"))
+	var enote := Label.new()
+	enote.text = "An expedition into an unclaimed border wild charts a hidden remote wild or uncovers a new resource site to claim. Remote wilds stay hidden until explored."
+	enote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(enote)
+	explore_box = VBoxContainer.new()
+	side.add_child(explore_box)
 
 
 ## Paints the map and refreshes the holdings list and the develop checkboxes.
@@ -241,6 +251,22 @@ func _refresh_province() -> void:
 		frontier_box.add_child(cb)
 	if dev.size() == 0:
 		frontier_box.add_child(_label("Nothing claimable here yet."))
+	# Rebuild the exploration checkboxes to match what is explorable this year.
+	for c in explore_box.get_children():
+		c.queue_free()
+	explore_boxes.clear()
+	var exp: Array = Province.explorable(state)
+	exp.sort_custom(func(a, b): return prov["sites"][a]["name"] < prov["sites"][b]["name"])
+	for sid in exp:
+		var site: Dictionary = prov["sites"][sid]
+		var cb := CheckBox.new()
+		cb.text = "%s — %d stones" % [site["name"], int(C.PROVINCE_EXPLORE_COST)]
+		cb.toggled.connect(func(_on): _read_inputs())
+		cb.set_pressed_no_signal(sid in policy["explore"])
+		explore_boxes[sid] = cb
+		explore_box.add_child(cb)
+	if exp.size() == 0:
+		explore_box.add_child(_label("Nothing left to explore here yet."))
 
 
 ## Fill and edge colour for a site, by who holds it.
@@ -326,6 +352,7 @@ func _read_inputs() -> void:
 	policy["promotion"] = "favor" if inputs["promotion"].selected == 1 else "merit"
 	policy["audits"] = C.HALLS.filter(func(h): return inputs["audit_" + h].button_pressed)
 	policy["claims"] = claim_boxes.keys().filter(func(sid): return sid in claim_boxes and claim_boxes[sid].button_pressed)
+	policy["explore"] = explore_boxes.keys().filter(func(sid): return sid in explore_boxes and explore_boxes[sid].button_pressed)
 	_update_projection()
 
 
@@ -339,6 +366,9 @@ func _update_projection() -> void:
 	var last: Dictionary = state["last_report"]
 	var income: float = last.get("totals", {}).get("income", 0.0)
 	var t := "Planned: halls %d, stipends %d, restock %d, recruits %d stones." % [spend, stipends, policy["restock"], policy["recruits"] * C.RECRUIT_COST]
+	var explore_cost: float = policy["explore"].size() * C.PROVINCE_EXPLORE_COST
+	if explore_cost > 0.0:
+		t += "  Exploration %d stones." % int(explore_cost)
 	if income > 0.0:
 		t += "  Last year's income was %d before the %d%% imperial tithe." % [income, int(C.TITHE_RATE * 100)]
 	projection.text = t

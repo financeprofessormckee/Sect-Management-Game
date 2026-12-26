@@ -128,3 +128,10 @@ const PROVINCE_ORE_PER_STONE := 1.0       # ore value into forge work, stone for
 const PROVINCE_DEV_BASE := 250.0   # base cost to bring a poor wild to a level-1 holding
 const PROVINCE_DEV_TIER := 120.0   # richer wilds cost more to break
 const PROVINCE_DEV_STEP := 0.4     # each further level costs this fraction more of the base
+
+## Exploration (milestone 2). Sending disciples into an unclaimed border wild costs stones
+## and, on a success, either charts a hidden remote wild (bringing it within reach) or
+## uncovers a new resource site the sect can claim.
+const PROVINCE_EXPLORE_COST := 150.0   # stones an expedition into one border wild costs
+const PROVINCE_FIND_CHANCE := 0.7      # chance an expedition turns up something notable
+const PROVINCE_REVEAL_SHARE := 0.5     # of successes, this share charts a remote wild vs. a find

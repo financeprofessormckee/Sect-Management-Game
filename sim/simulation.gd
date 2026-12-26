@@ -65,6 +65,9 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var dev := Province.develop(state, policy.get("claims", []))
 	for e in dev["events"]:
 		events.append(e)
+	var exped := Province.explore(state, policy.get("explore", []))
+	for e in exped["events"]:
+		events.append(e)
 	var gross := 0.0
 	for k in halls["income"]:
 		ledger_in[k] = halls["income"][k]
@@ -81,6 +84,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	ledger_out["Recruitment"] = policy["recruits"] * C.RECRUIT_COST
 	ledger_out["Treasure Pavilion restock"] = policy["restock"]
 	ledger_out["Territory development"] = dev["spent"]
+	ledger_out["Exploration"] = exped["spent"]
 	state["pavilion_stock"] += halls["pavilion_add"] + policy["restock"]
 
 	var cp := {"issued": 0.0, "collected": 0.0, "unpaid": 0}
@@ -173,7 +177,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"events": events,
 		"policy": policy,
 		"game_over": state["game_over"],
-		"province": {"owned": prov["owned"], "rent": roundi(prov["rent"]), "mission_mult": 1.0 + prov["mission"] * C.PROVINCE_MISSION_PER_YIELD},
+		"province": {"owned": prov["owned"], "rent": roundi(prov["rent"]), "mission_mult": 1.0 + prov["mission"] * C.PROVINCE_MISSION_PER_YIELD, "finds": state["province"]["finds"].size(), "found_this_year": exped["finds"].size(), "revealed_this_year": exped["revealed"].size()},
 	}
 	report["summary"] = Report.summary(state, report)
 	state["last_report"] = report

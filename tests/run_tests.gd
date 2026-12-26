@@ -17,6 +17,7 @@ func _init() -> void:
 	_check_currencies()
 	_check_soft_resistance()
 	_check_province()
+	_check_exploration()
 
 
 ## The screens need a running scene tree, so they are checked on the first frame.
@@ -136,6 +137,52 @@ func _check_province() -> void:
 	var a := _prov_expand(2, 15)
 	var b := _prov_expand(2, 15)
 	ok(JSON.stringify(a["history"]) == JSON.stringify(b["history"]), "the province replays identically for the same seed")
+
+
+## Play years exploring every border wild the treasury allows; returns the replay history,
+## how many finds and charted remotes turned up, and the worst ledger gap.
+func _prov_explore_run(seed_value: int, years: int) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	s["treasury"] = 20000.0   # so expeditions are actually funded each year
+	var worst := 0.0
+	var finds := 0
+	var revealed := 0
+	for y in years:
+		var p := Sim.default_policy(s)
+		p["explore"] = Province.explorable(s)
+		var rep := Sim.advance_year(s, p)
+		worst = maxf(worst, absf(rep["check"]))
+		finds += rep["province"]["found_this_year"]
+		revealed += rep["province"]["revealed_this_year"]
+		if s["game_over"] != "":
+			break
+	return {"history": s["history"], "finds": finds, "revealed": revealed, "worst_check": worst}
+
+
+## Exploration (milestone 2): expeditions into border wilds chart remotes or uncover claimable
+## finds, deterministically, with the ledger still balancing.
+func _check_exploration() -> void:
+	# With a full treasury every expedition runs, and enough of them turn something up.
+	var s := Sim.new_game(4)
+	s["treasury"] = 100000.0
+	var can: Array = Province.explorable(s)
+	ok(can.size() > 0, "there are border wilds worth exploring")
+	var exped := Province.explore(s, can)
+	ok(exped["spent"] == float(can.size()) * C.PROVINCE_EXPLORE_COST, "each expedition costs the set fee (%d stones)" % int(float(can.size()) * C.PROVINCE_EXPLORE_COST))
+	for fid in exped["finds"]:
+		var site: Dictionary = s["province"]["sites"][fid]
+		ok(site["found"] == true and site["owner"] == "" and site["border"] == true, "a find is a claimable wild")
+		ok(fid in Province.developable(s), "a find can be claimed like any wild")
+	for rid in exped["revealed"]:
+		ok(s["province"]["sites"][rid]["border"] == true, "a revealed remote wild is now within reach")
+	ok(exped["finds"].size() + exped["revealed"].size() > 0, "exploring turns up finds or charts wilds (%d find(s), %d revealed)" % [exped["finds"].size(), exped["revealed"].size()])
+
+	# A whole exploring campaign replays identically and keeps the ledger balanced.
+	var a := _prov_explore_run(3, 12)
+	var b := _prov_explore_run(3, 12)
+	ok(JSON.stringify(a["history"]) == JSON.stringify(b["history"]), "exploration replays identically for the same seed")
+	ok(a["finds"] + a["revealed"] > 0, "an exploring campaign charts or finds territory (%d + %d)" % [a["finds"], a["revealed"]])
+	ok(a["worst_check"] < 0.01, "the ledger ties out every year while exploring (worst %.4f)" % a["worst_check"])
 
 
 ## Play 20+ years, claiming the two cheapest border wilds each year the treasury allows.
