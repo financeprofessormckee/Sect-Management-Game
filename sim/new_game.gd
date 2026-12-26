@@ -4,6 +4,7 @@ extends RefCounted
 
 const C := preload("res://sim/config.gd")
 const Names := preload("res://sim/names.gd")
+const Province := preload("res://sim/province.gd")
 
 ## Starting roster by realm: count, age range.
 const START_ROSTER := [
@@ -38,6 +39,7 @@ static func create(seed_value: int) -> Dictionary:
 		"history": [],
 		"game_over": "",
 		"last_report": {},
+		"province": Province.create_for_seed(seed_value),
 	}
 	for r in START_ROSTER.size():
 		var spec: Array = START_ROSTER[r]
@@ -143,4 +145,6 @@ static func default_policy(state: Dictionary) -> Dictionary:
 		"borrow": 0.0,
 		"repay": 0.0,
 		"restock": 0.0,
+		"claims": [],
+		"explore": [],
 	}

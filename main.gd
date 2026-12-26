@@ -7,6 +7,7 @@ const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
+const Province := preload("res://sim/province.gd")
 
 var state: Dictionary
 var policy: Dictionary
@@ -20,6 +21,14 @@ var roster: Tree
 var budget_box: VBoxContainer
 var projection: Label
 var inputs := {}
+var map_view
+var owned_tree: Tree
+var frontier_box: VBoxContainer
+var province_header: Label
+var claim_boxes := {}
+var explore_box: VBoxContainer
+var explore_boxes := {}
+var rivals_tree: Tree
 
 
 func _ready() -> void:
@@ -49,6 +58,7 @@ func _build() -> void:
 	_build_report()
 	_build_budget()
 	_build_roster()
+	_build_province()
 
 
 func _build_report() -> void:
@@ -152,6 +162,180 @@ func _build_roster() -> void:
 	tabs.add_child(roster)
 
 
+func _build_province() -> void:
+	var page := HBoxContainer.new()
+	page.name = "Province"
+	tabs.add_child(page)
+	map_view = ProvinceMapView.new()
+	map_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_view.custom_minimum_size = Vector2(540, 380)
+	map_view.resized.connect(func(): map_view.queue_redraw())
+	page.add_child(map_view)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(320, 0)
+	page.add_child(scroll)
+	var side := VBoxContainer.new()
+	side.add_theme_constant_override("separation", 6)
+	scroll.add_child(side)
+	province_header = Label.new()
+	province_header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(province_header)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("Holdings of the Abbey"))
+	owned_tree = Tree.new()
+	owned_tree.columns = 4
+	owned_tree.column_titles_visible = true
+	owned_tree.custom_minimum_size = Vector2(0, 120)
+	owned_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	for i in 4:
+		owned_tree.set_column_title(i, ["Site", "Rent", "Herb", "Ore"][i])
+	side.add_child(owned_tree)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("The frontier — develop to claim territory"))
+	var note := Label.new()
+	note.text = "A new holding raises the mission cap and pays rent, herbs and ore to the sect. Remote wilds stay uncharted until they are explored."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(note)
+	frontier_box = VBoxContainer.new()
+	side.add_child(frontier_box)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("Exploration — send disciples into the wilds"))
+	var enote := Label.new()
+	enote.text = "An expedition into an unclaimed border wild charts a hidden remote wild or uncovers a new resource site to claim. Remote wilds stay hidden until explored."
+	enote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(enote)
+	explore_box = VBoxContainer.new()
+	side.add_child(explore_box)
+	side.add_child(HSeparator.new())
+	side.add_child(_bold("Rival sects"))
+	var rnote := Label.new()
+	rnote.text = "Five rival sects pursue their own aims each year: they raid your holdings, seize wilds, deepen their ground, build renown, and court the province."
+	rnote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rnote.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+	side.add_child(rnote)
+	rivals_tree = Tree.new()
+	rivals_tree.columns = 4
+	rivals_tree.column_titles_visible = true
+	for i in 4:
+		rivals_tree.set_column_title(i, ["Sect", "Aim", "Power", "Renown"][i])
+	rivals_tree.custom_minimum_size = Vector2(0, 160)
+	rivals_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_child(rivals_tree)
+
+
+## Paints the map and refreshes the holdings list and the develop checkboxes.
+func _refresh_province() -> void:
+	if map_view == null:
+		return
+	var prov: Dictionary = state["province"]
+	var nodes := []
+	for sid in prov["sites"]:
+		var site: Dictionary = prov["sites"][sid]
+		var col := _owner_color(site["owner"])
+		nodes.append({"x": float(site["x"]), "y": float(site["y"]), "name": site["name"], "fill": col[0], "edge": col[1], "kind": site["kind"], "border": site["border"]})
+	map_view.nodes = nodes
+	map_view.queue_redraw()
+	var t := Province.territory(state)
+	province_header.text = "Mission cap ×%.2f   ·   Rent %d stones/yr   ·   %d holdings   ·   Treasury %d stones" % [
+		Province.mission_cap_mult(state), roundi(t["rent"]), t["owned"].size(), roundi(state["treasury"])]
+	owned_tree.clear()
+	var root := owned_tree.create_item()
+	var owned_sorted: Array = t["owned"].duplicate()
+	owned_sorted.sort_custom(func(a, b): return prov["sites"][a]["name"] < prov["sites"][b]["name"])
+	for sid in owned_sorted:
+		var site: Dictionary = prov["sites"][sid]
+		var y := Province.site_yields(site)
+		var it := owned_tree.create_item(root)
+		it.set_text(0, site["name"])
+		it.set_text(1, str(roundi(y["rent"])))
+		it.set_text(2, "%0.1f" % y["herbs"])
+		it.set_text(3, "%0.1f" % y["ore"])
+	# Rebuild the claim checkboxes to match what is developable this year.
+	for c in frontier_box.get_children():
+		c.queue_free()
+	claim_boxes.clear()
+	var dev := Province.developable(state)
+	dev.sort_custom(func(a, b): return Province.dev_cost(prov["sites"][a]) < Province.dev_cost(prov["sites"][b]))
+	for sid in dev:
+		var site: Dictionary = prov["sites"][sid]
+		var cb := CheckBox.new()
+		var verb := "Claim" if site["owner"] == "" else "Deepen"
+		cb.text = "%s %s — %d stones" % [verb, site["name"], roundi(Province.dev_cost(site))]
+		cb.toggled.connect(func(on): _choose_site(explore_boxes, sid, on))
+		cb.set_pressed_no_signal(sid in policy["claims"])
+		claim_boxes[sid] = cb
+		frontier_box.add_child(cb)
+	if dev.size() == 0:
+		frontier_box.add_child(_label("Nothing claimable here yet."))
+	# Rebuild the exploration checkboxes to match what is explorable this year.
+	for c in explore_box.get_children():
+		c.queue_free()
+	explore_boxes.clear()
+	var exp: Array = Province.explorable(state)
+	exp.sort_custom(func(a, b): return prov["sites"][a]["name"] < prov["sites"][b]["name"])
+	for sid in exp:
+		var site: Dictionary = prov["sites"][sid]
+		var cb := CheckBox.new()
+		cb.text = "%s — %d stones" % [site["name"], int(C.PROVINCE_EXPLORE_COST)]
+		cb.toggled.connect(func(on): _choose_site(claim_boxes, sid, on))
+		cb.set_pressed_no_signal(sid in policy["explore"])
+		explore_boxes[sid] = cb
+		explore_box.add_child(cb)
+	if exp.size() == 0:
+		explore_box.add_child(_label("Nothing left to explore here yet."))
+	# Fill the rival sects table from their current standing.
+	rivals_tree.clear()
+	var rroot := rivals_tree.create_item()
+	var rids := []
+	for rid in prov["rivals"]:
+		rids.append(rid)
+	rids.sort()
+	for rid in rids:
+		var r: Dictionary = prov["rivals"][rid]
+		var it := rivals_tree.create_item(rroot)
+		it.set_text(0, r["name"])
+		it.set_text(1, _aim_name(r.get("aim", "")))
+		it.set_text(2, "%0.1f" % float(r.get("power", 1.0)))
+		it.set_text(3, "%0.1f" % float(r.get("prestige", 0.0)))
+
+
+## A wild is either claimed or explored in a year, so ticking one box clears its twin in `other`.
+func _choose_site(other: Dictionary, sid: String, on: bool) -> void:
+	if on and other.has(sid):
+		other[sid].set_pressed_no_signal(false)
+	_read_inputs()
+
+
+## Fill and edge colour for a site, by who holds it.
+func _owner_color(owner: String) -> Array:
+	if owner == "sect":
+		return [Color(0.55, 0.30, 0.12), Color(0.9, 0.75, 0.4)]
+	match owner:
+		"r1":
+			return [Color(0.6, 0.15, 0.15), Color(0.9, 0.5, 0.5)]
+		"r2":
+			return [Color(0.33, 0.4, 0.46), Color(0.75, 0.8, 0.86)]
+		"r3":
+			return [Color(0.2, 0.42, 0.26), Color(0.6, 0.86, 0.66)]
+		"r4":
+			return [Color(0.3, 0.3, 0.36), Color(0.66, 0.66, 0.72)]
+		"r5":
+			return [Color(0.5, 0.4, 0.15), Color(0.9, 0.75, 0.45)]
+	return [Color(0.29, 0.29, 0.32), Color(0.56, 0.56, 0.6)]
+
+
+## Plain name for a rival's aim, for the rival sects table.
+func _aim_name(aim: String) -> String:
+	match aim:
+		"raid": return "Raid"
+		"develop": return "Develop"
+		"prestige": return "Prestige"
+		"expand": return "Expand"
+		"court": return "Court"
+	return aim
+
+
 func _grid(title: String, cols: int) -> GridContainer:
 	budget_box.add_child(HSeparator.new())
 	budget_box.add_child(_bold(title))
@@ -216,6 +400,8 @@ func _read_inputs() -> void:
 	policy["noble_quota"] = inputs["noble_quota"].value / 100.0
 	policy["promotion"] = "favor" if inputs["promotion"].selected == 1 else "merit"
 	policy["audits"] = C.HALLS.filter(func(h): return inputs["audit_" + h].button_pressed)
+	policy["claims"] = claim_boxes.keys().filter(func(sid): return sid in claim_boxes and claim_boxes[sid].button_pressed)
+	policy["explore"] = explore_boxes.keys().filter(func(sid): return sid in explore_boxes and explore_boxes[sid].button_pressed)
 	_update_projection()
 
 
@@ -229,6 +415,14 @@ func _update_projection() -> void:
 	var last: Dictionary = state["last_report"]
 	var income: float = last.get("totals", {}).get("income", 0.0)
 	var t := "Planned: halls %d, stipends %d, restock %d, recruits %d stones." % [spend, stipends, policy["restock"], policy["recruits"] * C.RECRUIT_COST]
+	var claim_cost := 0.0
+	for sid in policy["claims"]:
+		claim_cost += Province.dev_cost(state["province"]["sites"][sid])
+	if claim_cost > 0.0:
+		t += "  Territory %d stones." % roundi(claim_cost)
+	var explore_cost: float = policy["explore"].size() * C.PROVINCE_EXPLORE_COST
+	if explore_cost > 0.0:
+		t += "  Exploration %d stones." % int(explore_cost)
 	if income > 0.0:
 		t += "  Last year's income was %d before the %d%% imperial tithe." % [income, int(C.TITHE_RATE * 100)]
 	projection.text = t
@@ -261,6 +455,7 @@ func _refresh() -> void:
 	ledger_text.text = _ledger_bbcode()
 	_write_inputs()
 	_fill_roster()
+	_refresh_province()
 
 
 func report_text() -> String:
@@ -365,3 +560,144 @@ func roster_rows() -> int:
 		n += g.get_child_count()
 		g = g.get_next()
 	return n
+
+
+class ProvinceMapView extends Control:
+	## A top-down map of the province: one marker per site, coloured by owner and shaped by
+	## its kind, so a glance reads the seat, the holdings, the claimable wilds and the distant
+	## uncharted frontier. A key in the corner explains the shapes. Purely cosmetic -- it reads
+	## `nodes` and paints them to scale.
+	var nodes: Array = []
+
+	# Shape codes, kept in sync with _site_shape(): 0 circle, 1 diamond, 2 dot.
+	const _SHAPE_CIRCLE := 0
+	const _SHAPE_DIAMOND := 1
+	const _SHAPE_DOT := 2
+
+	# The map key: each row carries its own swatch colour and shape so the legend is
+	# self-contained (it can't call the main script's _owner_color). The colours mirror the
+	# site colours on the map: sect brown/gold for the seat and holdings, neutral greys for the
+	# unclaimed and uncharted wilds.
+	const _LEGEND := [
+		{"label": "Seat", "kind": "seat", "fill": [0.55, 0.30, 0.12], "edge": [0.9, 0.75, 0.4]},
+		{"label": "Holding (developed)", "kind": "holding", "fill": [0.55, 0.30, 0.12], "edge": [0.9, 0.75, 0.4]},
+		{"label": "Wild (claimable)", "kind": "wild", "border": true, "fill": [0.29, 0.29, 0.32], "edge": [0.56, 0.56, 0.6]},
+		{"label": "Uncharted wild", "kind": "wild", "border": false, "fill": [0.34, 0.36, 0.42], "edge": [0.6, 0.62, 0.68]},
+	]
+
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var mw: float = C.PROVINCE_WIDTH
+		var mh: float = C.PROVINCE_HEIGHT
+		var sx: float = w / mw
+		var sy: float = h / mh
+		var scale := minf(sx, sy)
+		var ox: float = (w - mw * scale) * 0.5
+		var oy: float = (h - mh * scale) * 0.5
+		# Background wash.
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.09, 0.09, 0.11))
+		for n in nodes:
+			var nx: float = ox + float(n["x"]) * scale
+			var ny: float = oy + float(n["y"]) * scale
+			var fill: Color = n["fill"]
+			var edge: Color = n["edge"]
+			var shape: int = _site_shape(n.get("kind", "wild"), n.get("border", false))
+			var r: float = _site_radius(shape, n.get("kind", "wild") == "seat")
+			_draw_shape(Vector2(nx, ny), r, shape, fill, edge)
+			if n.get("kind", "wild") == "seat":
+				_draw_seat_mark(Vector2(nx, ny), r, edge)
+			var label := str(n["name"])
+			draw_string(ThemeDB.fallback_font, Vector2(nx + r + 3, ny + 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, edge)
+		_draw_legend()
+
+
+	## Shape code for a site, from its kind and whether it is a claimable border wild. Pure so
+	## the classification can be checked headlessly: 0 circle, 1 diamond, 2 small dot.
+	func _site_shape(kind: String, border: bool) -> int:
+		if kind == "seat" or kind == "holding":
+			return _SHAPE_CIRCLE
+		if kind == "wild" and border:
+			return _SHAPE_DIAMOND
+		return _SHAPE_DOT
+
+
+	## Marker radius for a shape. Seats read larger than ordinary holdings.
+	func _site_radius(shape: int, is_seat: bool) -> float:
+		if is_seat:
+			return 15.0
+		match shape:
+			_SHAPE_CIRCLE: return 11.0
+			_SHAPE_DIAMOND: return 9.0
+			_SHAPE_DOT: return 6.0
+		return 11.0
+
+
+	func _draw_shape(center: Vector2, r: float, shape: int, fill: Color, edge: Color) -> void:
+		match shape:
+			_SHAPE_CIRCLE:
+				draw_circle(center, r, fill)
+				draw_circle(center, r, edge, false, 2.0)
+			_SHAPE_DIAMOND:
+				var pts := _diamond(center, r)
+				draw_colored_polygon(pts, fill)
+				pts.append(pts[0])   # back to the start, so the outline has all four sides
+				_draw_outline(pts, edge)
+			_SHAPE_DOT:
+				draw_circle(center, r, fill)
+				draw_circle(center, r, edge, false, 1.5)
+
+
+	func _diamond(center: Vector2, r: float) -> PackedVector2Array:
+		return PackedVector2Array([
+			Vector2(center.x, center.y - r),
+			Vector2(center.x + r, center.y),
+			Vector2(center.x, center.y + r),
+			Vector2(center.x - r, center.y),
+		])
+
+
+	func _draw_outline(pts: PackedVector2Array, edge: Color) -> void:
+		draw_polyline(pts, edge, 2.0)
+
+
+	## The square inset that marks a capital, on the map and in the key.
+	func _draw_seat_mark(center: Vector2, r: float, edge: Color) -> void:
+		var sq := r * 0.45
+		var box := Rect2(center - Vector2(sq, sq), Vector2(sq, sq) * 2.0)
+		draw_rect(box, Color(0.05, 0.05, 0.07, 0.9))
+		draw_rect(box, edge, false, 2.0)
+
+
+	func _draw_legend() -> void:
+		var pad := 12.0
+		var row_h := 22.0
+		var sw := 16.0
+		var count := _LEGEND.size()
+		var bg_pad := 8.0
+		var bg_h := float(count) * row_h + bg_pad * 2.0
+		var bg_w := 220.0
+		var bx := pad
+		var by := size.y - bg_h - pad
+		# Semi-transparent panel so the key reads over the map.
+		draw_rect(Rect2(bx, by, bg_w, bg_h), Color(0.05, 0.05, 0.07, 0.62))
+		draw_rect(Rect2(bx, by, bg_w, bg_h), Color(0.35, 0.35, 0.4), false, 1.0)
+		var y := by + bg_pad
+		for entry in _LEGEND:
+			var cx := bx + bg_pad + sw * 0.5
+			var cy := y + row_h * 0.5
+			var fill: Color = Color(entry["fill"][0], entry["fill"][1], entry["fill"][2])
+			var edge: Color = Color(entry["edge"][0], entry["edge"][1], entry["edge"][2])
+			var shape: int = _site_shape(entry["kind"], entry.get("border", false))
+			var is_seat: bool = entry["kind"] == "seat"
+			var r := 9.0 if is_seat else 8.0
+			if shape == _SHAPE_DIAMOND:
+				r = 7.0
+			elif shape == _SHAPE_DOT:
+				r = 4.0
+			_draw_shape(Vector2(cx, cy), r, shape, fill, edge)
+			if is_seat:
+				_draw_seat_mark(Vector2(cx, cy), r, edge)
+			draw_string(ThemeDB.fallback_font, Vector2(bx + bg_pad + sw + 4, y + 15), entry["label"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.88, 0.88, 0.9))
+			y += row_h

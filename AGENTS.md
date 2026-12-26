@@ -15,7 +15,7 @@ Read [README.md](README.md) first for how the game is played and tested. If you 
 ## Rules
 
 - Rules live in `sim/`, never in `main.gd`.
-- The generator in `state["rng"]` is the only source of chance.
+- The generator in `state["rng"]` is the only source of chance once a game starts. The map layout is drawn once from its own generator, built from the same seed.
 - The ledger must balance every year: opening, plus income, less expenses, plus financing, equals closing.
 - Names and numbers are not settled, so suggestions are welcome as issues.
 - The license is changed by the owner.

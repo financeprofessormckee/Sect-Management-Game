@@ -11,7 +11,7 @@ static func returns(x: float) -> float:
 
 
 ## Turns granted budgets into effective work, then into production. Mutates formation.
-static func halls(state: Dictionary, policy: Dictionary) -> Dictionary:
+static func halls(state: Dictionary, policy: Dictionary, prov: Dictionary = {}) -> Dictionary:
 	var eff := {}
 	var skim := {}
 	var comp := {}
@@ -22,12 +22,13 @@ static func halls(state: Dictionary, policy: Dictionary) -> Dictionary:
 		skim[hall] = granted * s
 		comp[hall] = Elders.compliance(e)
 		eff[hall] = granted * (1.0 - s) * comp[hall]
-	var herbs := C.GARDEN_MULT * returns(eff["garden"])
+	var herbs: float = C.GARDEN_MULT * returns(eff["garden"]) + prov.get("herbs", 0.0)
 	var herb_need: float = 0.5 * eff["alchemy"]
 	var herb_factor := clampf(herbs / maxf(1.0, herb_need), 0.4, 1.3)
 	var pills := C.ALCHEMY_MULT * returns(eff["alchemy"]) * herb_factor
+	var ore_bonus: float = prov.get("ore", 0.0) * C.PROVINCE_ORE_PER_STONE
 	var before: float = state["formation"]
-	state["formation"] = before * (1.0 - C.FORMATION_DECAY) + eff["forging"] * C.FORGE_FORMATION_SHARE * C.FORMATION_PER_STONE
+	state["formation"] = before * (1.0 - C.FORMATION_DECAY) + (eff["forging"] + ore_bonus) * C.FORGE_FORMATION_SHARE * C.FORMATION_PER_STONE
 	var martial_ratio := minf(1.5, eff["martial"] / maxf(1.0, Elders.true_need(state, "martial")))
 	var outer_ratio := minf(1.4, eff["outer"] / maxf(1.0, Elders.true_need(state, "outer")))
 	var missions := 0.0
@@ -35,6 +36,7 @@ static func halls(state: Dictionary, policy: Dictionary) -> Dictionary:
 		if d["injured"] == 0:
 			missions += C.MISSION_STONES[d["realm"]]
 	var tax_eff := 0.75 + 0.25 * outer_ratio
+	var mission_cap: float = C.MISSION_CAP * (1.0 + prov.get("mission", 0.0) * C.PROVINCE_MISSION_PER_YIELD)
 	return {
 		"effective": eff,
 		"skim": skim,
@@ -43,10 +45,11 @@ static func halls(state: Dictionary, policy: Dictionary) -> Dictionary:
 		"income": {
 			"Spirit vein": C.VEIN_BASE * (0.7 + 0.006 * state["formation"]),
 			"Mortal land taxes": C.LAND_TAX_BASE * tax_eff,
-			"Missions and bounties": C.MISSION_CAP * (1.0 - exp(-missions * (0.8 + 0.4 * martial_ratio) / C.MISSION_CAP)),
+			"Missions and bounties": mission_cap * (1.0 - exp(-missions * (0.8 + 0.4 * martial_ratio) / mission_cap)),
+			"Rents and tithes": prov.get("rent", 0.0),
 			"Pill sales": pills * C.PILL_SALE_SHARE,
 			"Herb sales": C.HERB_SALE_PRICE * maxf(0.0, herbs - herb_need),
-			"Artifact sales": C.ARTIFACT_MULT * returns(eff["forging"] * (1.0 - C.FORGE_FORMATION_SHARE)),
+			"Artifact sales": C.ARTIFACT_MULT * returns((eff["forging"] + ore_bonus) * (1.0 - C.FORGE_FORMATION_SHARE)),
 		},
 		"pavilion_add": pills * (1.0 - C.PILL_SALE_SHARE),
 		"formation_change": state["formation"] - before,

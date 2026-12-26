@@ -29,6 +29,11 @@ static func summary(state: Dictionary, rep: Dictionary) -> Array:
 	var gone: int = rep["departures"]["defected"] + rep["departures"]["quit"]
 	if lost + gone > 0:
 		lines.append("We lost %d to age, %d on missions and %d to failed breakthroughs. %d left us." % [dead["old_age"], dead["missions"], dead["breakthrough"], gone])
+	var pv: Dictionary = rep.get("province", {})
+	if pv.get("seized", 0) > 0:
+		lines.append("Rival sects seized %d of our holdings this year; the province closes in." % pv["seized"])
+	elif pv.get("raided", 0) > 0:
+		lines.append("Rival sects raided our holdings %d times this year." % pv["raided"])
 	var ratio: float = rep["black_market_rate"] / C.OFFICIAL_RATE
 	if ratio > 1.3:
 		lines.append("Contribution points trade at %d to the stone behind the Pavilion, against our official %d. The disciples know what that means." % [roundi(rep["black_market_rate"]), roundi(C.OFFICIAL_RATE)])
@@ -82,6 +87,9 @@ static func history_row(rep: Dictionary) -> Dictionary:
 		"absorbed": rep["stones_absorbed"],
 		"formation": rep["formation"],
 		"power": rep["power"],
+		"owned": rep.get("province", {}).get("owned", []).size(),
+		"rent": rep.get("province", {}).get("rent", 0),
+		"mission_mult": rep.get("province", {}).get("mission_mult", 1.0),
 		"elder_sat_avg": sat / rep["elders"].size(),
 		"elder_sat_min": low,
 		"skim": _sum(rep["halls"]["skim"]),

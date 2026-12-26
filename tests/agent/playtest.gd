@@ -6,7 +6,7 @@ extends SceneTree
 ##     --years=30            campaign length
 ##     --seed=1              first seed
 ##     --seeds=5             seeds for the steward variance table
-##     --strategy=all        steward | miser | printer | all
+##     --strategy=all        steward | miser | printer | expansionist | all
 ##     --policy-file=PATH    play your own decisions: a JSON array of yearly policy
 ##                           patches (the last one repeats); any key of the policy works
 ##     --out=PATH            report path (default: print to stdout)
@@ -15,6 +15,7 @@ extends SceneTree
 
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
+const Province := preload("res://sim/province.gd")
 
 var args := {}
 
@@ -25,6 +26,7 @@ func _init() -> void:
 		args[kv[0]] = kv[1] if kv.size() > 1 else "true"
 	var years := int(args.get("years", "30"))
 	var seed_value := int(args.get("seed", "1"))
+	var which: String = args.get("strategy", "all")
 	var md := PackedStringArray()
 	md.append("# Agent playtest: %d-year campaigns" % years)
 	md.append("")
@@ -35,14 +37,15 @@ func _init() -> void:
 		var patches = JSON.parse_string(FileAccess.get_file_as_string(args["policy-file"]))
 		runs.append(_play("custom", seed_value, years, patches if patches is Array else []))
 	else:
-		var which: String = args.get("strategy", "all")
-		for strat in ["steward", "miser", "printer"]:
+		for strat in ["steward", "miser", "printer", "expansionist"]:
 			if which == "all" or which == strat:
 				runs.append(_play(strat, seed_value, years, []))
 	for run in runs:
 		md.append_array(_section(run))
-	if not args.has("policy-file") and args.get("strategy", "all") in ["all", "steward"]:
-		md.append_array(_variance(seed_value, int(args.get("seeds", "5")), years))
+	if not args.has("policy-file") and args.get("strategy", "all") in ["all", "steward", "expansionist"]:
+		var strats := ["steward", "expansionist"] if which == "all" else [which]
+		for strat in strats:
+			md.append_array(_variance(strat, seed_value, int(args.get("seeds", "5")), years))
 	var text := "\n".join(md) + "\n"
 	if args.has("out"):
 		var f := FileAccess.open(args["out"], FileAccess.WRITE)
@@ -138,6 +141,46 @@ func _printer(s: Dictionary, p: Dictionary) -> void:
 		p["borrow"] = 800.0
 
 
+## Claims and deepens territory whenever the treasury allows, and explores to find new sites,
+## while funding the halls at the elders' ask so the sect is not brought down by a no-confidence
+## vote mid-expansion. It is a crude edge-case player, not a sensible master: it exists to show
+## whether expansion escapes the debt spiral and stays solvent against the rivals. Spends the
+## treasury down to a reserve (scaled with debt) so it never triggers an emergency loan.
+func _expansionist(s: Dictionary, p: Dictionary) -> void:
+	# Grow territory, not consumption: underfund the halls a little, run half stipends and
+	# few recruits, and pour the surplus into claiming wilds and deepening holdings. Re-
+	# deepening a raided holding restores its integrity, which keeps rivals from seizing it;
+	# a seized holding becomes rival-owned and can never be reclaimed. Keeps a debt-scaled
+	# reserve so expansion never triggers an emergency loan.
+	for h in C.HALLS:
+		p["budgets"][h] = roundf(s["requests"][h] * 0.85)
+	for r in C.REALMS.size():
+		p["stipend"][r] = roundf(C.RATION[r] * 0.5)
+	p["dues"] = 4.0
+	p["recruits"] = 6
+	p["sponsor"] = [4, 1, 0, 0]
+	var debt := 0.0
+	for loan in s["loans"]:
+		debt += loan["principal"]
+	var reserve := 500.0 + debt * 0.15
+	var budget := maxf(0.0, s["treasury"] - reserve)
+	var prov: Dictionary = s["province"]
+	var dev := Province.developable(s)
+	dev.sort_custom(func(a, b): return Province.dev_cost(prov["sites"][a]) < Province.dev_cost(prov["sites"][b]))
+	var claims := []
+	var spent := 0.0
+	for sid in dev:
+		var cost := Province.dev_cost(prov["sites"][sid])
+		if spent + cost > budget:
+			break
+		claims.append(sid)
+		spent += cost
+	p["claims"] = claims
+	var exp := Province.explorable(s)
+	exp.sort()
+	p["explore"] = exp.slice(0, 2)
+
+
 func _section(run: Dictionary) -> PackedStringArray:
 	var s: Dictionary = run["state"]
 	var h: Array = s["history"]
@@ -147,12 +190,12 @@ func _section(run: Dictionary) -> PackedStringArray:
 	if s["game_over"] != "":
 		out.append("**Ended early in year %d:** %s" % [h[-1]["year"], s["game_over"]])
 		out.append("")
-	out.append("| Yr | Treasury | Net | Debt | Nov | Pneu | Lapis | Hom | Breaks | Deaths | Left | Pts/stone | No pill | Elder sat (avg/min) | Skim | Formation |")
-	out.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|")
+	out.append("| Yr | Treasury | Net | Debt | Owned | Rent/yr | Cap× | Nov | Pneu | Lapis | Hom | Breaks | Deaths | Left | Pts/stone | No pill | Elder sat (avg/min) | Skim | Formation |")
+	out.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|")
 	for r in h:
 		var b: Array = r["breakthroughs"]
-		out.append("| %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %.1f | %d | %d / %d | %d | %.0f |" % [
-			r["year"], roundi(r["treasury"]), roundi(r["net"]), roundi(r["debt"]),
+		out.append("| %d | %d | %d | %d | %d | %d | %.2f | %d | %d | %d | %d | %d | %d | %d | %.1f | %d | %d / %d | %d | %.0f |" % [
+			r["year"], roundi(r["treasury"]), roundi(r["net"]), roundi(r["debt"]), r["owned"], r["rent"], r["mission_mult"],
 			r["realms"][0], r["realms"][1], r["realms"][2], r["realms"][3],
 			b[0] + b[1] + b[2] + b[3], r["deaths"], r["departures"], r["bm_rate"], r["pavilion_unmet"],
 			roundi(r["elder_sat_avg"]), roundi(r["elder_sat_min"]), roundi(r["skim"]), r["formation"]])
@@ -220,17 +263,17 @@ func _flags(s: Dictionary) -> Array:
 	return f
 
 
-func _variance(seed_value: int, seeds: int, years: int) -> PackedStringArray:
+func _variance(strategy: String, seed_value: int, seeds: int, years: int) -> PackedStringArray:
 	var out := PackedStringArray()
-	out.append("## Steward across %d seeds" % seeds)
+	out.append("## %s across %d seeds" % [strategy.capitalize(), seeds])
 	out.append("")
-	out.append("| Seed | Ended | Treasury | Debt | Equity | Nov | Pneu | Lapis | Hom | Pts/stone | Elder sat min |")
-	out.append("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	out.append("| Seed | Ended | Treasury | Debt | Equity | Owned | Rent/yr | Cap× | Pts/stone | Elder sat min |")
+	out.append("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|")
 	for i in seeds:
-		var run := _play("steward", seed_value + i, years, [])
+		var run := _play(strategy, seed_value + i, years, [])
 		var r: Dictionary = run["state"]["history"][-1]
-		out.append("| %d | %s | %d | %d | %d | %d | %d | %d | %d | %.1f | %d |" % [
+		out.append("| %d | %s | %d | %d | %d | %d | %d | %.2f | %.1f | %d |" % [
 			seed_value + i, "year %d" % r["year"] if r["game_over"] != "" else "full", roundi(r["treasury"]), roundi(r["debt"]), roundi(r["equity"]),
-			r["realms"][0], r["realms"][1], r["realms"][2], r["realms"][3], r["bm_rate"], roundi(r["elder_sat_min"])])
+			r["owned"], r["rent"], r["mission_mult"], r["bm_rate"], roundi(r["elder_sat_min"])])
 	out.append("")
 	return out
