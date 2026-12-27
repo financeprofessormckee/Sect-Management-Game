@@ -415,6 +415,9 @@ func _check_planned_spending() -> void:
 	main.state = Sim.new_game(1)
 	main.policy = Sim.default_policy(main.state)
 	main._refresh()
+	var novices: int = main.state["disciples"].filter(func(d): return d["realm"] == 0).size()
+	main.inputs["stipend_0"].value = 7
+	ok(main.stipend_costs[0].text == "x%d disciples = %d stones" % [novices, novices * 7], "a stipend's yearly cost follows the spinner")
 	ok(not main.projection.text.contains("Territory"), "no territory spending is planned before a claim")
 	main.claim_boxes["wild_0"].button_pressed = true
 	ok(main.projection.text.contains("Territory 250 stones"), "planned spending includes a claim")

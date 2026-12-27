@@ -21,6 +21,7 @@ var roster: Tree
 var budget_box: VBoxContainer
 var projection: Label
 var inputs := {}
+var stipend_costs: Array[Label] = []
 var map_view
 var owned_tree: Tree
 var frontier_box: VBoxContainer
@@ -102,13 +103,16 @@ func _build_budget() -> void:
 		halls.add_child(asked)
 		halls.add_child(_spin("budget_" + hall, 0, 5000, 10))
 
-	var cult := _grid("Cultivation stipends (stones per disciple per year; absorbed stones leave circulation)", 3)
-	for t in ["Realm", "Full ration", "Stipend"]:
+	var cult := _grid("Cultivation stipends (stones per disciple per year; absorbed stones leave circulation)", 4)
+	for t in ["Realm", "Full ration", "Stipend", "Yearly cost"]:
 		cult.add_child(_bold(t))
 	for r in C.REALMS.size():
 		cult.add_child(_label("%s (%s)" % [C.REALMS[r], C.REALM_XIANXIA[r]]))
 		cult.add_child(_label(str(C.RATION[r])))
 		cult.add_child(_spin("stipend_%d" % r, 0, 2000, 1))
+		var cost := _label("")
+		stipend_costs.append(cost)
+		cult.add_child(cost)
 
 	var pts := _grid("Contribution points (official rate %d points to the stone)" % int(C.OFFICIAL_RATE), 2)
 	pts.add_child(_label("Reward per unit of work, each quarter"))
@@ -409,9 +413,14 @@ func _update_projection() -> void:
 	var spend := 0.0
 	for hall in C.HALLS:
 		spend += policy["budgets"][hall]
-	var stipends := 0.0
+	var counts := [0, 0, 0, 0, 0]
 	for d in state["disciples"]:
-		stipends += policy["stipend"][d["realm"]]
+		counts[d["realm"]] += 1
+	var stipends := 0.0
+	for r in C.REALMS.size():
+		var cost: float = counts[r] * policy["stipend"][r]
+		stipends += cost
+		stipend_costs[r].text = "x%d %s = %d stones" % [counts[r], "disciple" if counts[r] == 1 else "disciples", cost]
 	var last: Dictionary = state["last_report"]
 	var income: float = last.get("totals", {}).get("income", 0.0)
 	var t := "Planned: halls %d, stipends %d, restock %d, recruits %d stones." % [spend, stipends, policy["restock"], policy["recruits"] * C.RECRUIT_COST]
@@ -446,9 +455,6 @@ func end_year() -> void:
 
 
 func _refresh() -> void:
-	var counts := [0, 0, 0, 0, 0]
-	for d in state["disciples"]:
-		counts[d["realm"]] += 1
 	header.text = "%s, %s   |   Year %d   |   Treasury %d stones   |   Debt %d   |   Points trade at %.1f to the stone   |   %d disciples" % [
 		Names.SECT_NAME, Names.PROVINCE, state["year"], state["treasury"], Econ.debt(state), state["black_market_rate"], state["disciples"].size()]
 	summary_text.text = report_text()
