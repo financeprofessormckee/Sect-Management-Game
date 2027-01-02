@@ -141,6 +141,7 @@ static func default_policy(state: Dictionary) -> Dictionary:
 		"noble_quota": 0.3,
 		"promotion": "merit",
 		"sponsor": [6, 2, 1, 0],
+		"fronts": {},
 		"audits": [],
 		"borrow": 0.0,
 		"repay": 0.0,

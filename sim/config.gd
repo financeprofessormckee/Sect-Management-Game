@@ -146,3 +146,21 @@ const RIVAL_RAID_DEFENSE := 0.45     # how far the sect's share of power blunts 
 const RIVAL_DEVELOP_GAIN := 0.03     # power a rival gains when it develops, expands or raids
 const RIVAL_PRESTIGE_GAIN := 0.6     # prestige a year from the prestige aim
 const RIVAL_QUIET_CHANCE := 0.5      # a quiet aim (develop/prestige/court) reports each year
+
+## Beast tides. Strengths and elders' powers share the units of NewGame.power_of.
+const TIDE_FIRST_YEAR := 5       # no tide comes before this year
+const TIDE_MIN_GAP := 5          # years from one tide to the next, at the least
+const TIDE_CHANCE := 0.4         # after that, the yearly chance that one is foretold
+const TIDE_SHARE := 0.5          # share of the sect's holdings that are struck, besides the seat
+const TIDE_MAX_HOLDINGS := 8     # and the most that can be
+const TIDE_STRENGTH := [0.0, 12.0, 24.0, 40.0]   # by the site's tier: beasts go where the ground is rich
+const TIDE_SPREAD := 0.25        # strengths vary this much either way
+const TIDE_GROWTH := 0.02        # and grow by this share of the base each year
+const TIDE_ARRAY_POWER := 0.25   # power each formation point lends the elders at the seat
+const TIDE_INTEGRITY := 0.5      # integrity left to a holding that fell
+const TIDE_SEAT_INTEGRITY := 0.4 # and to the seat, unless raids had already left it less
+const TIDE_ARRAY_LOSS := 0.1     # share of the formation arrays lost if the seat falls
+const TIDE_GLORY := 4.0          # satisfaction for an elder who held
+const TIDE_BLAME := 4.0          # and against you from one who was beaten
+const TIDE_WOUNDED := 2          # disciples wounded where elders were beaten
+const TIDE_WOUND_YEARS := [1, 3]

@@ -34,6 +34,11 @@ static func summary(state: Dictionary, rep: Dictionary) -> Array:
 		lines.append("Rival sects seized %d of our holdings this year; the province closes in." % pv["seized"])
 	elif pv.get("raided", 0) > 0:
 		lines.append("Rival sects raided our holdings %d times this year." % pv["raided"])
+	var tide: Dictionary = rep.get("tide", {})
+	if tide.get("fronts", 0) > 0:
+		lines.append("The beasts came down on us at %d %s. We held %d." % [tide["fronts"], "place" if tide["fronts"] == 1 else "places", tide["held"]])
+	if tide.get("coming", []).size() > 0:
+		lines.append("[b]The beasts are massing in the deep wilds.[/b] Next year they will come down on %s. Say on the Province tab where each elder is to stand before you end the year. Any you don't place will stay at the Abbey." % _list(tide["coming"]))
 	var ratio: float = rep["black_market_rate"] / C.OFFICIAL_RATE
 	if ratio > 1.3:
 		lines.append("Contribution points trade at %d to the stone behind the Pavilion, against our official %d. The disciples know what that means." % [roundi(rep["black_market_rate"]), roundi(C.OFFICIAL_RATE)])
@@ -55,6 +60,12 @@ static func summary(state: Dictionary, rep: Dictionary) -> Array:
 	if outer["sat"] < 35.0:
 		lines.append("I serve, as always. Others may draw their own conclusions about how I am treated.")
 	return lines
+
+
+static func _list(names: Array) -> String:
+	if names.size() < 2:
+		return "".join(names)
+	return ", ".join(names.slice(0, -1)) + " and " + names[-1]
 
 
 ## One compact row per year for the history table and the playtest report.
@@ -90,6 +101,8 @@ static func history_row(rep: Dictionary) -> Dictionary:
 		"owned": rep.get("province", {}).get("owned", []).size(),
 		"rent": rep.get("province", {}).get("rent", 0),
 		"mission_mult": rep.get("province", {}).get("mission_mult", 1.0),
+		"tide_fronts": rep.get("tide", {}).get("fronts", 0),
+		"tide_held": rep.get("tide", {}).get("held", 0),
 		"elder_sat_avg": sat / rep["elders"].size(),
 		"elder_sat_min": low,
 		"skim": _sum(rep["halls"]["skim"]),

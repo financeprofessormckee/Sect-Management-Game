@@ -10,12 +10,15 @@ extends SceneTree
 ##     --policy-file=PATH    play your own decisions: a JSON array of yearly policy
 ##                           patches (the last one repeats); any key of the policy works
 ##     --out=PATH            report path (default: print to stdout)
+##     --elders=placed       placed | home: whether the expansionist sends elders out to meet
+##                           a beast tide or leaves them all at the Abbey
 ##
 ## The strategies are crude players, not AI: they exist to push the economy to its edges.
 
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Province := preload("res://sim/province.gd")
+const Tide := preload("res://sim/tide.gd")
 
 var args := {}
 
@@ -141,6 +144,32 @@ func _printer(s: Dictionary, p: Dictionary) -> void:
 		p["borrow"] = 800.0
 
 
+## Meets a beast tide: takes the elders strongest first and puts each where they add most, by
+## the chance of holding a front times what there is to lose there: the stones it would take to
+## win back a holding's lost level, and a flat 1,000 for the Abbey.
+static func _place_elders(s: Dictionary, p: Dictionary) -> void:
+	var fronts := Tide.fronts(s)
+	if fronts.is_empty():
+		return
+	var halls := C.HALLS.filter(func(h): return Tide.elder_power(s, h) > 0.0)
+	halls.sort_custom(func(a, b): return Tide.elder_power(s, a) > Tide.elder_power(s, b))
+	var standing := {}
+	for h in halls:
+		var best := "seat"
+		var most := -1.0
+		for sid in fronts:
+			var site: Dictionary = s["province"]["sites"][sid]
+			var level: int = int(site["developed"]) - 1
+			var worth: float = (C.PROVINCE_DEV_BASE + C.PROVINCE_DEV_TIER * (site["tier"] - 1)) * (1.0 + C.PROVINCE_DEV_STEP * level) if sid != "seat" else 1000.0
+			var now: float = standing.get(sid, 0.0)
+			var gain: float = worth * (Tide.hold_chance(now + Tide.elder_power(s, h), fronts[sid]) - Tide.hold_chance(now, fronts[sid]))
+			if gain > most:
+				most = gain
+				best = sid
+		standing[best] = standing.get(best, 0.0) + Tide.elder_power(s, h)
+		p["fronts"][h] = best
+
+
 ## Claims and deepens territory whenever the treasury allows, and explores to find new sites,
 ## while funding the halls at the elders' ask so the sect is not brought down by a no-confidence
 ## vote mid-expansion. It is a crude edge-case player, not a sensible master: it exists to show
@@ -159,6 +188,8 @@ func _expansionist(s: Dictionary, p: Dictionary) -> void:
 	p["dues"] = 4.0
 	p["recruits"] = 6
 	p["sponsor"] = [4, 1, 0, 0]
+	if args.get("elders", "placed") != "home":
+		_place_elders(s, p)
 	var debt := 0.0
 	for loan in s["loans"]:
 		debt += loan["principal"]
@@ -190,12 +221,12 @@ func _section(run: Dictionary) -> PackedStringArray:
 	if s["game_over"] != "":
 		out.append("**Ended early in year %d:** %s" % [h[-1]["year"], s["game_over"]])
 		out.append("")
-	out.append("| Yr | Treasury | Net | Debt | Owned | Rent/yr | Cap× | Nov | Pneu | Lapis | Hom | Breaks | Deaths | Left | Pts/stone | No pill | Elder sat (avg/min) | Skim | Formation |")
-	out.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|")
+	out.append("| Yr | Treasury | Net | Debt | Tide held | Owned | Rent/yr | Cap× | Nov | Pneu | Lapis | Hom | Breaks | Deaths | Left | Pts/stone | No pill | Elder sat (avg/min) | Skim | Formation |")
+	out.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|")
 	for r in h:
 		var b: Array = r["breakthroughs"]
-		out.append("| %d | %d | %d | %d | %d | %d | %.2f | %d | %d | %d | %d | %d | %d | %d | %.1f | %d | %d / %d | %d | %.0f |" % [
-			r["year"], roundi(r["treasury"]), roundi(r["net"]), roundi(r["debt"]), r["owned"], r["rent"], r["mission_mult"],
+		out.append("| %d | %d | %d | %d | %s | %d | %d | %.2f | %d | %d | %d | %d | %d | %d | %d | %.1f | %d | %d / %d | %d | %.0f |" % [
+			r["year"], roundi(r["treasury"]), roundi(r["net"]), roundi(r["debt"]), "%d of %d" % [r["tide_held"], r["tide_fronts"]] if r["tide_fronts"] > 0 else "", r["owned"], r["rent"], r["mission_mult"],
 			r["realms"][0], r["realms"][1], r["realms"][2], r["realms"][3],
 			b[0] + b[1] + b[2] + b[3], r["deaths"], r["departures"], r["bm_rate"], r["pavilion_unmet"],
 			roundi(r["elder_sat_avg"]), roundi(r["elder_sat_min"]), roundi(r["skim"]), r["formation"]])

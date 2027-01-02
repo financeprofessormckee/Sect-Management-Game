@@ -7,6 +7,7 @@ const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Province := preload("res://sim/province.gd")
 const NewGame := preload("res://sim/new_game.gd")
+const Tide := preload("res://sim/tide.gd")
 
 var passed := 0
 var failed := 0
@@ -35,6 +36,10 @@ func _init() -> void:
 	_check_province()
 	_check_exploration()
 	_check_rivals()
+	_check_tide_foretold()
+	_check_tide_fronts()
+	_check_tide_odds()
+	_check_tide_campaign()
 	_check_province_orders()
 	_check_older_states()
 	_check_layout_generator()
@@ -47,6 +52,7 @@ func _process(_delta: float) -> bool:
 		_check_ui_loads()
 		_check_planned_spending()
 		_add_map_spy()
+		_check_tide_screen()
 		return false
 	_check_map_drawing()
 	print("TOTAL: %d passed, %d failed" % [passed, failed])
@@ -317,6 +323,188 @@ func _check_rivals() -> void:
 	# The whole rival standing -- not just the history row -- must replay identically, so the
 	# renown and stance the table shows come from the seed and not the engine's global RNG.
 	ok(JSON.stringify(a["rivals"]) == JSON.stringify(b["rivals"]), "the rivals' power, renown and stance replay identically from the seed")
+
+
+## A sect that holds `n` border wilds at level 2, with a full treasury.
+func _sect_with(n: int, seed_value := 1) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	s["treasury"] = 50000.0
+	for i in n:
+		Province.develop(s, ["wild_%d" % i])
+		Province.develop(s, ["wild_%d" % i])
+	return s
+
+
+## When tides come, where, and how strong.
+func _check_tide_foretold() -> void:
+	var early := 0
+	var crowded := 0
+	var total := 0
+	var bad_fronts := 0
+	var bad_strength := 0
+	for seed_value in range(1, 31):
+		var s := _sect_with(7, seed_value)
+		var last := 0
+		for y in range(1, 41):
+			s["year"] = y
+			var others: int = Province.territory(s)["owned"].size() - 1
+			var coming := Tide.foretell(s)
+			if coming.is_empty():
+				continue
+			total += 1
+			early += 1 if y + 1 < 5 else 0
+			crowded += 1 if y + 1 - last < 5 else 0
+			last = y + 1
+			var unique := {}
+			for sid in coming:
+				unique[sid] = true
+			if unique.size() != 1 + ceili(others / 2.0) or not unique.has("seat"):
+				bad_fronts += 1
+			# A tier-3 site has base 40, growing 2% a year and varying by a quarter either way.
+			var mid := 40.0 * (1.0 + 0.02 * y)
+			if Tide.fronts(s)["seat"] < floorf(mid * 0.75) or Tide.fronts(s)["seat"] > ceilf(mid * 1.25):
+				bad_strength += 1
+			s["year"] = y + 1
+			Tide.strike(s, {}, 60.0)
+	ok(total > 60 and early == 0 and crowded == 0, "tides come, but none before year 5 and at least five years apart (%d tides)" % total)
+	ok(bad_fronts == 0, "a tide strikes the Abbey and half of the other holdings")
+	ok(bad_strength == 0, "the strength at the Abbey follows its tier and the year")
+
+
+## What happens on a front that holds, one that falls, and one where nobody stands. A strength
+## of 0 always holds and an enormous one never does, so chance can't decide these.
+func _check_tide_fronts() -> void:
+	var s := _sect_with(4)
+	var sites: Dictionary = s["province"]["sites"]
+	sites["wild_2"]["developed"] = 1
+	s["province"]["tide"] = {"seat": 0.0, "wild_0": 0.0, "wild_1": 1e9, "wild_2": 10.0}
+	for h in C.HALLS:
+		s["elders"][h]["sat"] = 50.0
+	var people: int = s["disciples"].size()
+	var treasury: float = s["treasury"]
+	var res := Tide.strike(s, {"martial": "wild_0", "forging": "wild_1", "outer": "no such place"}, 60.0)
+	ok(res["fronts"] == 4 and res["held"] == 2 and res["fell"] == ["wild_1", "wild_2"] and res["lost"] == ["wild_2"], "each front holds or falls on its own")
+	ok(sites["wild_0"]["developed"] == 2 and sites["wild_0"]["integrity"] == 1.0 and s["elders"]["martial"]["sat"] == 54.0, "a front that holds loses nothing and pleases its elder")
+	ok(sites["wild_1"]["developed"] == 1 and sites["wild_1"]["owner"] == "sect" and sites["wild_1"]["integrity"] == 0.5 and s["elders"]["forging"]["sat"] == 46.0, "a front that falls loses a level, and its elder blames you")
+	ok(sites["wild_2"]["owner"] == "" and sites["wild_2"]["kind"] == "wild" and "wild_2" in Province.developable(s), "a holding that loses its last level is wild again and can be reclaimed")
+	ok(s["elders"]["outer"]["sat"] == 54.0 and s["elders"]["garden"]["sat"] == 54.0, "elders with no order, or an impossible one, stand at the Abbey")
+	var wounded: int = s["disciples"].filter(func(d): return d["injured"] > 0).size()
+	ok(res["wounded"] == 2 and wounded == 2 and s["disciples"].size() == people, "disciples are wounded only where elders were beaten, and nobody dies")
+	ok(s["treasury"] == treasury and Tide.fronts(s).is_empty(), "the tide takes no stones and is gone once it has struck")
+
+	s = _sect_with(1)
+	s["province"]["tide"] = {"seat": 1e9, "wild_0": 0.0}
+	var before: float = s["formation"]
+	var all_out := {}
+	for h in C.HALLS:
+		all_out[h] = "wild_0"
+	res = Tide.strike(s, all_out, before)
+	var seat: Dictionary = s["province"]["sites"]["seat"]
+	ok(seat["owner"] == "sect" and seat["developed"] == 2 and absf(seat["integrity"] - 0.4) < 0.001 and absf(s["formation"] - before * 0.9) < 0.001, "an empty Abbey is never lost, but its walls and arrays suffer")
+	ok(res["held"] == 1, "several elders can share a front")
+
+	s = _sect_with(1)
+	s["province"]["tide"] = {"seat": 40.0, "wild_0": 20.0}
+	s["elders"]["martial"]["seclusion"] = 3
+	ok(not Tide.placements(s, {"martial": "wild_0"}).has("martial") and Tide.defence(s, {"martial": "wild_0"}, 60.0)["wild_0"] == 0.0, "an elder in seclusion holds nothing")
+
+
+## The chance to hold, against values worked by hand and against what happens.
+func _check_tide_odds() -> void:
+	ok(Tide.hold_chance(30.0, 30.0) == 0.5 and absf(Tide.hold_chance(40.0, 20.0) - 0.8) < 0.0001 and absf(Tide.hold_chance(10.0, 30.0) - 0.1) < 0.0001, "equal strength holds one time in two, double four in five, a third one in ten")
+	ok(Tide.hold_chance(0.0, 5.0) == 0.0, "nobody holds nothing")
+	# Rupert of Outer Affairs is in Lapis Formation at the third stage: 3.5^2 x 1.3 = 15.925. At
+	# satisfaction 50 he gives 0.55 + 0.45 x 0.5 = 0.775 of it, 12.342.
+	var s := _sect_with(1)
+	for h in C.HALLS:
+		s["elders"][h]["sat"] = 50.0
+	ok(absf(Tide.elder_power(s, "outer") - 12.342) < 0.001, "an elder's strength is their power, less what they hold back (%.3f)" % Tide.elder_power(s, "outer"))
+	s["elders"]["outer"]["sat"] = 90.0
+	ok(Tide.elder_power(s, "outer") > 12.35, "a contented elder holds better")
+	var orders := {"outer": "wild_0"}
+	var n := 4000
+	var held := 0
+	var odds := 0.0
+	for i in n:
+		s["elders"]["outer"]["sat"] = 50.0
+		s["province"]["sites"]["wild_0"]["owner"] = "sect"
+		s["province"]["sites"]["wild_0"]["developed"] = 2
+		s["province"]["tide"] = {"seat": 0.0, "wild_0": 15.0}
+		odds = Tide.hold_chance(Tide.defence(s, orders, 60.0)["wild_0"], 15.0)
+		held += Tide.strike(s, orders, 60.0)["held"] - 1
+	ok(absf(float(held) / n - odds) < 0.03, "4,000 fronts hold as often as the odds shown (%.3f of %.3f)" % [float(held) / n, odds])
+	s["province"]["tide"] = {"seat": 40.0, "wild_0": 15.0}
+	var home: Dictionary = Tide.defence(s, {}, 60.0)
+	var bare: Dictionary = Tide.defence(s, {}, 0.0)
+	var left := {}
+	for h in C.HALLS:
+		left[h] = "wild_0"
+	ok(absf(home["seat"] - bare["seat"] - 15.0) < 0.001 and Tide.defence(s, left, 60.0)["seat"] == 0.0, "sixty points of arrays lend the Abbey 15, and nothing if nobody is there")
+
+
+## Whole campaigns with tides: foretold a year ahead, balanced, and replayable.
+func _check_tide_campaign() -> void:
+	var a := _tide_campaign(2)
+	var b := _tide_campaign(2)
+	ok(a["history"] == b["history"] and a["tides"] >= 2, "a campaign with beast tides replays identically (%d tides)" % a["tides"])
+	ok(a["worst_check"] < 0.01, "the ledger ties out every year with tides (worst %.4f)" % a["worst_check"])
+	ok(a["surprises"] == 0, "every tide strikes the places named in the last year's report, and no others")
+	var s := Sim.new_game(2)
+	s["province"]["tide"] = {"seat": 30.0}
+	var p := Sim.default_policy(s)
+	p.erase("fronts")
+	var rep := Sim.advance_year(s, p)
+	ok(rep["tide"]["fronts"] == 1, "a policy without placements still meets the tide at the Abbey")
+
+
+func _tide_campaign(seed_value: int) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	var out := {"tides": 0, "surprises": 0, "worst_check": 0.0}
+	var warned := 0
+	for y in 25:
+		var p := Sim.default_policy(s)
+		p["claims"] = Province.developable(s).slice(0, 2)
+		for i in Tide.fronts(s).size():
+			if i < C.HALLS.size():
+				p["fronts"][C.HALLS[i]] = Tide.fronts(s).keys()[i]
+		var rep := Sim.advance_year(s, p)
+		out["worst_check"] = maxf(out["worst_check"], absf(rep["check"]))
+		out["tides"] += 1 if rep["tide"]["fronts"] > 0 else 0
+		out["surprises"] += 1 if rep["tide"]["fronts"] != warned else 0
+		warned = rep["tide"]["coming"].size()
+		for name in rep["tide"]["coming"]:
+			if not "\n".join(rep["summary"]).contains(name):
+				out["surprises"] += 1
+		if s["game_over"] != "":
+			break
+	out["history"] = JSON.stringify(s["history"])
+	return out
+
+
+## The Province tab shows a foretold tide, lets each elder be placed, and is clear afterwards.
+func _check_tide_screen() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = _sect_with(2)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	ok(not main.tide_box.visible and main.tide_choices.is_empty() and main.tabs.get_tab_title(3) == "Province", "a quiet year shows no tide")
+	main.state["province"]["tide"] = {"seat": 40.0, "wild_1": 20.0}
+	main.state["elders"]["garden"]["seclusion"] = 2
+	main._refresh()
+	ok(main.tide_box.visible and main.tabs.get_tab_title(3).contains("the beasts are coming"), "a foretold tide shows on the Province tab and in its title")
+	ok(main.map_view.nodes.filter(func(n): return n["threat"]).size() == 2, "the map marks the places under threat")
+	ok(main.tide_choices.size() == 4 and not main.tide_choices.has("garden"), "every elder out of seclusion can be placed")
+	ok(main.tide_odds["wild_1"].text.ends_with("nobody there"), "an empty front says so")
+	var pick: OptionButton = main.tide_choices["martial"]
+	for i in pick.item_count:
+		if pick.get_item_metadata(i) == "wild_1":
+			pick.select(i)
+			pick.item_selected.emit(i)
+	ok(main.policy["fronts"]["martial"] == "wild_1" and main.tide_odds["wild_1"].text.ends_with("% to hold"), "placing an elder sets the policy and the odds")
+	main.end_year()
+	ok(main.state["last_report"]["tide"]["fronts"] == 2 and main.tide_choices.is_empty() and main.policy["fronts"].is_empty(), "ending the year meets the tide and clears the placements")
+	main.queue_free()
 
 
 ## Orders the simulation must refuse or limit, whatever the screens allow: spending past the
