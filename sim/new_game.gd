@@ -135,6 +135,7 @@ static func default_policy(state: Dictionary) -> Dictionary:
 	return {
 		"budgets": budgets,
 		"stipend": stipend,
+		"question": [],
 		"dues": 3.0,
 		"reward": 6.0,
 		"recruits": 15,

@@ -5,6 +5,7 @@ extends Control
 
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
+const Demon := preload("res://sim/demon.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
 const Province := preload("res://sim/province.gd")
@@ -26,6 +27,8 @@ var map_view
 var owned_tree: Tree
 var frontier_box: VBoxContainer
 var province_header: Label
+var question_box: VBoxContainer
+var question_boxes := {}
 var claim_boxes := {}
 var explore_box: VBoxContainer
 var explore_boxes := {}
@@ -150,6 +153,37 @@ func _build_budget() -> void:
 	money.add_child(_spin("borrow", 0, 20000, 100))
 	money.add_child(_label("Repay loans"))
 	money.add_child(_spin("repay", 0, 50000, 100))
+
+	budget_box.add_child(HSeparator.new())
+	budget_box.add_child(_bold("The missing"))
+	question_box = VBoxContainer.new()
+	budget_box.add_child(question_box)
+
+
+## Lists who was seen near the missing, with a box to question each.
+func _refresh_question() -> void:
+	for c in question_box.get_children():
+		question_box.remove_child(c)
+		c.queue_free()
+	question_boxes.clear()
+	var risk := Demon.at_risk(state)
+	question_box.add_child(_label("%d %s waited years for a breakthrough on thin pay or in low spirits. Despair drives some to forbidden arts." % [risk, "disciple has" if risk == 1 else "disciples have"]))
+	var list := Demon.suspects(state)
+	if list.is_empty():
+		question_box.add_child(_label("Nobody in the sect has been seen near a missing person."))
+		return
+	question_box.add_child(_label("Question up to %d a year, at %d stones each. It always finds the truth, but questioning the innocent frightens the whole sect." % [C.DEMON_ASK_MAX, int(C.DEMON_ASK_COST)]))
+	for s in list.slice(0, 12):
+		var d: Dictionary = s["d"]
+		var cb := CheckBox.new()
+		cb.text = "%s, %s: seen near the missing in %s %s" % [d["name"], C.REALMS[d["realm"]], "year" if s["years"].size() == 1 else "years", ", ".join(s["years"].map(func(y): return str(y)))]
+		cb.set_pressed_no_signal(d["id"] in policy.get("question", []))
+		cb.toggled.connect(func(_on):
+			if question_boxes.values().filter(func(b): return b.button_pressed).size() > C.DEMON_ASK_MAX:
+				cb.set_pressed_no_signal(false)
+			_read_inputs())
+		question_boxes[d["id"]] = cb
+		question_box.add_child(cb)
 
 
 func _build_roster() -> void:
@@ -398,6 +432,7 @@ func _read_inputs() -> void:
 		policy["stipend"][r] = inputs["stipend_%d" % r].value
 	for r in 4:
 		policy["sponsor"][r] = int(inputs["sponsor_%d" % r].value)
+	policy["question"] = question_boxes.keys().filter(func(id): return question_boxes[id].button_pressed)
 	for k in ["reward", "dues", "restock", "borrow", "repay"]:
 		policy[k] = inputs[k].value
 	policy["recruits"] = int(inputs["recruits"].value)
@@ -432,6 +467,8 @@ func _update_projection() -> void:
 	var explore_cost: float = policy["explore"].size() * C.PROVINCE_EXPLORE_COST
 	if explore_cost > 0.0:
 		t += "  Exploration %d stones." % int(explore_cost)
+	if policy.get("question", []).size() > 0:
+		t += "  Inquiries %d stones." % int(policy["question"].size() * C.DEMON_ASK_COST)
 	if income > 0.0:
 		t += "  Last year's income was %d before the %d%% imperial tithe." % [income, int(C.TITHE_RATE * 100)]
 	projection.text = t
@@ -459,6 +496,7 @@ func _refresh() -> void:
 		Names.SECT_NAME, Names.PROVINCE, state["year"], state["treasury"], Econ.debt(state), state["black_market_rate"], state["disciples"].size()]
 	summary_text.text = report_text()
 	ledger_text.text = _ledger_bbcode()
+	_refresh_question()
 	_write_inputs()
 	_fill_roster()
 	_refresh_province()

@@ -6,6 +6,7 @@ extends RefCounted
 const C := preload("res://sim/config.gd")
 const NewGame := preload("res://sim/new_game.gd")
 const Cult := preload("res://sim/cultivation.gd")
+const Demon := preload("res://sim/demon.gd")
 const Econ := preload("res://sim/economy.gd")
 const Province := preload("res://sim/province.gd")
 const Elders := preload("res://sim/elders.gd")
@@ -51,6 +52,8 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var ledger_out := {}
 	var financing := {"Loans taken": 0.0, "Emergency loans": 0.0, "Loans repaid": 0.0}
 	var events := []
+	var inquiry := Demon.question(state, policy.get("question", []))
+	events.append_array(inquiry["events"])
 
 	if policy["borrow"] > 0.0:
 		state["loans"].append({"lender": "Silberkessel Guild-Abbey", "principal": policy["borrow"], "rate": C.LOAN_RATE})
@@ -85,6 +88,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		ledger_out[C.HALL_NAMES[hall] + " budget"] = policy["budgets"][hall]
 	ledger_out["Cultivation stipends (absorbed)"] = stipends
 	ledger_out["Pensions"] = Econ.pension_cost(state)
+	ledger_out["Inquiries"] = inquiry["spent"]
 	ledger_out["Loan interest"] = Econ.interest_due(state)
 	ledger_out["Recruitment"] = policy["recruits"] * C.RECRUIT_COST
 	ledger_out["Treasure Pavilion restock"] = policy["restock"]
@@ -135,6 +139,8 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var left := _disciple_mood(state, policy, bm, rng)
 	for n in left["notable"]:
 		events.append("%s defected to a rival sect." % n)
+	var missing := Demon.year(state, policy)
+	events.append_array(missing["events"])
 	for p in state["pensions"]:
 		p["years_left"] = maxi(0, p["years_left"] - 1)
 	var ctx := {"herb_factor": halls["herb_factor"], "formation_change": halls["formation_change"], "emergency_loans": emergency, "black_market_ratio": bm / C.OFFICIAL_RATE}
@@ -168,6 +174,9 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"black_market_rate": bm,
 		"breakthroughs": bt,
 		"deaths": deaths,
+		"missing": missing,
+		"inquiry": {"asked": inquiry["asked"], "found": inquiry["found"]},
+		"at_risk": Demon.at_risk(state),
 		"departures": left,
 		"stage_ups": prog["stage_ups"],
 		"stones_absorbed": prog["stones_absorbed"] + bt["sponsor_cost"],
