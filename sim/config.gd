@@ -115,6 +115,7 @@ const DEFECT_CHANCE := 0.15
 ## into the economy, which is what lets a growing sect escape the debt spiral.
 const PROVINCE_WIDTH := 1000.0   # map width, world units
 const PROVINCE_HEIGHT := 700.0   # map height
+const PROVINCE_MARGIN := 30.0    # no site lies closer to the edge than this
 
 ## Yield per "yield-point" (tier x level x integrity) of a developed sect site.
 const PROVINCE_RENT := 60.0          # spirit stones a year of rent and tithe

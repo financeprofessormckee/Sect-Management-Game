@@ -174,6 +174,7 @@ func _build_province() -> void:
 	map_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map_view.custom_minimum_size = Vector2(540, 380)
+	map_view.clip_contents = true
 	map_view.resized.connect(func(): map_view.queue_redraw())
 	page.add_child(map_view)
 	var scroll := ScrollContainer.new()
@@ -579,6 +580,7 @@ class ProvinceMapView extends Control:
 	const _SHAPE_CIRCLE := 0
 	const _SHAPE_DIAMOND := 1
 	const _SHAPE_DOT := 2
+	const _LABEL_SIZE := 14
 
 	# The map key: each row carries its own swatch colour and shape so the legend is
 	# self-contained (it can't call the main script's _owner_color). The colours mirror the
@@ -604,6 +606,8 @@ class ProvinceMapView extends Control:
 		var oy: float = (h - mh * scale) * 0.5
 		# Background wash.
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.09, 0.09, 0.11))
+		var markers: Array[Rect2] = []
+		var texts: Array[Vector2] = []
 		for n in nodes:
 			var nx: float = ox + float(n["x"]) * scale
 			var ny: float = oy + float(n["y"]) * scale
@@ -614,9 +618,45 @@ class ProvinceMapView extends Control:
 			_draw_shape(Vector2(nx, ny), r, shape, fill, edge)
 			if n.get("kind", "wild") == "seat":
 				_draw_seat_mark(Vector2(nx, ny), r, edge)
-			var label := str(n["name"])
-			draw_string(ThemeDB.fallback_font, Vector2(nx + r + 3, ny + 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, edge)
+			markers.append(Rect2(nx - r, ny - r, 2.0 * r, 2.0 * r))
+			texts.append(ThemeDB.fallback_font.get_string_size(str(n["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, _LABEL_SIZE))
+		var spots := place_labels(markers, texts, size, [_legend_rect()])
+		for i in nodes.size():
+			var at := spots[i].position + Vector2(0, ThemeDB.fallback_font.get_ascent(_LABEL_SIZE))
+			draw_string(ThemeDB.fallback_font, at, str(nodes[i]["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, _LABEL_SIZE, nodes[i]["edge"])
 		_draw_legend()
+
+
+	## Where each label goes: right of its marker, else left, above or below, taking the first
+	## spot inside the map that covers no marker, earlier label or `taken` rectangle. If none is
+	## clear it takes the one covering least. Every spot is pushed inside the map. Pure, so it
+	## can be checked headlessly.
+	static func place_labels(markers: Array[Rect2], texts: Array[Vector2], area: Vector2, taken: Array) -> Array[Rect2]:
+		var blocked: Array = markers.duplicate()
+		blocked.append_array(taken)
+		var out: Array[Rect2] = []
+		for i in markers.size():
+			var m := markers[i]
+			var t := texts[i]
+			var mid := m.get_center()
+			var best := Rect2()
+			var least := INF
+			for at in [
+				Vector2(m.end.x + 3, mid.y - t.y * 0.5),
+				Vector2(m.position.x - 3 - t.x, mid.y - t.y * 0.5),
+				Vector2(mid.x - t.x * 0.5, m.position.y - t.y),
+				Vector2(mid.x - t.x * 0.5, m.end.y),
+			]:
+				var spot := Rect2(at.clamp(Vector2.ZERO, (area - t).max(Vector2.ZERO)), t)
+				var covered := 0.0
+				for b in blocked:
+					covered += spot.intersection(b).get_area()
+				if covered < least:
+					least = covered
+					best = spot
+			out.append(best)
+			blocked.append(best)
+		return out
 
 
 	## Shape code for a site, from its kind and whether it is a claimable border wild. Pure so
@@ -676,19 +716,21 @@ class ProvinceMapView extends Control:
 		draw_rect(box, edge, false, 2.0)
 
 
+	func _legend_rect() -> Rect2:
+		var bg_h := float(_LEGEND.size()) * 22.0 + 16.0
+		return Rect2(12.0, size.y - bg_h - 12.0, 220.0, bg_h)
+
+
 	func _draw_legend() -> void:
-		var pad := 12.0
 		var row_h := 22.0
 		var sw := 16.0
-		var count := _LEGEND.size()
 		var bg_pad := 8.0
-		var bg_h := float(count) * row_h + bg_pad * 2.0
-		var bg_w := 220.0
-		var bx := pad
-		var by := size.y - bg_h - pad
+		var box := _legend_rect()
+		var bx := box.position.x
+		var by := box.position.y
 		# Semi-transparent panel so the key reads over the map.
-		draw_rect(Rect2(bx, by, bg_w, bg_h), Color(0.05, 0.05, 0.07, 0.62))
-		draw_rect(Rect2(bx, by, bg_w, bg_h), Color(0.35, 0.35, 0.4), false, 1.0)
+		draw_rect(box, Color(0.05, 0.05, 0.07, 0.62))
+		draw_rect(box, Color(0.35, 0.35, 0.4), false, 1.0)
 		var y := by + bg_pad
 		for entry in _LEGEND:
 			var cx := bx + bg_pad + sw * 0.5
