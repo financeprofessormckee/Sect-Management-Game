@@ -109,6 +109,28 @@ const NO_PILL_MOOD := 2.0
 const DEFECT_SAT := 25.0
 const DEFECT_CHANCE := 0.15
 
+## The Margrave's Tournament: one ring for each of the three lower realms.
+const TOURNEY_EVERY := 4                    # held in years 4, 8, 12 and so on
+const TOURNEY_PRIZE := [60.0, 150.0, 400.0]
+const TOURNEY_RENOWN := [1.0, 2.0, 4.0]
+const TOURNEY_TRAIN_MAX := 0.4              # the most that training can add to a champion
+const TOURNEY_TRAIN_STONES := 400.0         # stones that buy about two thirds of that
+const TOURNEY_EDGE := 4.0                   # how far strength decides a bout; 0 would be a coin toss
+const TOURNEY_RIVAL_FORM := [2.0, 1.9, 1.7] # a usual rival champion, in talent times stage
+const TOURNEY_RIVAL_SPREAD := 0.15
+const TOURNEY_RIVAL_GROWTH := 0.25          # how far a rival's growing power shows in the ring
+const TOURNEY_DUELLIST := 1.15              # the raiders' edge, one against one
+const TOURNEY_INJURY := 0.15                # chance that a lost bout injures our champion
+const TOURNEY_INJURY_YEARS := [1, 2]
+const TOURNEY_PRIDE := 3.0                  # mood a won ring gives everyone of that realm
+const TOURNEY_GLORY := 4.0                  # satisfaction each ring gives the Martial elder
+const TOURNEY_SHAME := 3.0                  # and what coming home with nothing costs
+const TOURNEY_FAVOUR := 3.0                 # what sending the well-born is worth to either faction
+const TOURNEY_ODDS_RUNS := 400              # rings played to work out the chances shown
+const RENOWN_FADE := 0.08                   # share of the sect's renown that fades each year
+const RENOWN_TALENT := 0.015                # talent each point of renown adds to new recruits
+const RENOWN_TALENT_MAX := 0.15
+
 ## The province (large build, milestone 1+). The Margraviate of Nebelmark is a map of
 ## named sites; the sect's seat plus holdings it develops, wilds it can claim, and
 ## rival-owned sites. Owned territory raises the mission cap and feeds rent, herbs and ore
