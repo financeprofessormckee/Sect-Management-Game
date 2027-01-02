@@ -70,7 +70,8 @@ static func _s(id, name, kind, tier, spec, x, y, border, developed, owner) -> Di
 
 
 ## Radial layout: seat centre, five rival seats and a holding each in a ring, border wilds
-## between them (claimable now), and remote wilds farther out (uncharted until explored).
+## between them (claimable now), and remote wilds farther out (uncharted until explored), each
+## in a gap between two rivals. Every ring fits inside the map with its jitter.
 static func _layout(rng: RandomNumberGenerator) -> Array:
 	var cx := C.PROVINCE_WIDTH * 0.5
 	var cy := C.PROVINCE_HEIGHT * 0.5
@@ -78,11 +79,11 @@ static func _layout(rng: RandomNumberGenerator) -> Array:
 	out.append(_s("seat", "Blauquell Abbey", "seat", 3, "vein", cx, cy, true, 2, "sect"))
 	for i in 5:
 		var a := 2.0 * PI * (float(i) / 5.0)
-		var rx := cx + cos(a) * 380.0 + rng.randf_range(-20.0, 20.0)
-		var ry := cy + sin(a) * 300.0 + rng.randf_range(-20.0, 20.0)
+		var rx := cx + cos(a) * 350.0 + rng.randf_range(-20.0, 20.0)
+		var ry := cy + sin(a) * 240.0 + rng.randf_range(-20.0, 20.0)
 		out.append(_s("r%d_home" % i, RIVAL_SECTS[i]["short"] + " seat", "holding", 3, "mixed", rx, ry, true, 2, "r%d" % (i + 1)))
-		var hx := cx + cos(a) * 470.0 + rng.randf_range(-20.0, 20.0)
-		var hy := cy + sin(a) * 380.0 + rng.randf_range(-20.0, 20.0)
+		var hx := cx + cos(a) * 445.0 + rng.randf_range(-20.0, 20.0)
+		var hy := cy + sin(a) * 315.0 + rng.randf_range(-20.0, 20.0)
 		out.append(_s("r%d_hold" % i, RIVAL_SECTS[i]["short"] + " holding", "holding", 2, "mixed", hx, hy, true, 1, "r%d" % (i + 1)))
 	var wild_names := ["the Amber Vein", "the Saltmarsh", "Corvin Pass", "St. Alda's Well", "the Hollowmere", "Ravenford", "the Thornreach", "Greycross Mine"]
 	var specs := ["vein", "herbs", "ore", "bounty", "mixed", "bounty", "ore", "herbs"]
@@ -93,10 +94,11 @@ static func _layout(rng: RandomNumberGenerator) -> Array:
 		out.append(_s("wild_%d" % i, wild_names[i], "wild", (i % 3) + 1, specs[i], wx, wy, true, 0, ""))
 	var remote := ["the Murkwater Fen", "Ostermark Ford", "the Duskreach", "the Weeping Downs"]
 	var rspecs := ["vein", "herbs", "ore", "bounty"]
+	var gaps := [0, 1, 3, 4]   # which of the five gaps between rivals each one lies in
 	for i in 4:
-		var a := 2.0 * PI * ((float(i) + 0.25) / 4.0)
-		var wx := cx + cos(a) * 500.0 + rng.randf_range(-20.0, 20.0)
-		var wy := cy + sin(a) * 430.0 + rng.randf_range(-20.0, 20.0)
+		var a := 2.0 * PI * ((float(gaps[i]) + 0.5) / 5.0)
+		var wx := cx + cos(a) * 445.0 + rng.randf_range(-20.0, 20.0)
+		var wy := cy + sin(a) * 315.0 + rng.randf_range(-20.0, 20.0)
 		out.append(_s("remote_%d" % i, remote[i], "wild", (i % 2) + 2, rspecs[i], wx, wy, false, 0, ""))
 	return out
 
@@ -271,8 +273,8 @@ static func _new_find(prov: Dictionary, rng: RandomNumberGenerator, from_sid: St
 		"kind": "wild",
 		"tier": tier,
 		"specialty": spec,
-		"x": float(base["x"]) + rng.randf_range(-40.0, 40.0),
-		"y": float(base["y"]) + rng.randf_range(-40.0, 40.0),
+		"x": clampf(float(base["x"]) + rng.randf_range(-40.0, 40.0), C.PROVINCE_MARGIN, C.PROVINCE_WIDTH - C.PROVINCE_MARGIN),
+		"y": clampf(float(base["y"]) + rng.randf_range(-40.0, 40.0), C.PROVINCE_MARGIN, C.PROVINCE_HEIGHT - C.PROVINCE_MARGIN),
 		"border": true,
 		"developed": 0,
 		"owner": "",

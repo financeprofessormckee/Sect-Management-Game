@@ -38,12 +38,14 @@ func _init() -> void:
 	_check_province_orders()
 	_check_older_states()
 	_check_layout_generator()
+	_check_map_bounds()
 
 
 ## The screens need a running scene tree, so they are checked on the first frame. The map is
 ## checked on the next one, once it has been drawn.
 func _process(_delta: float) -> bool:
 	if map_spy == null:
+		_check_map_labels()
 		_check_ui_loads()
 		_check_planned_spending()
 		_add_map_spy()
@@ -378,6 +380,51 @@ func _check_layout_generator() -> void:
 	var s := Sim.new_game(1)
 	ok(s["disciples"][0]["name"] == "Hedwig of House Aster" and s["rng"].state == -1161337399844476977, "building the map leaves a seed's starting disciples unchanged")
 	ok(JSON.stringify(s["province"]) != JSON.stringify(Sim.new_game(2)["province"]), "a different seed lays out a different map")
+
+
+## Every site lies inside the map, finds near its edge included, and no two share a spot.
+func _check_map_bounds() -> void:
+	var inside := Rect2(0, 0, C.PROVINCE_WIDTH, C.PROVINCE_HEIGHT).grow(-C.PROVINCE_MARGIN + 0.001)
+	var outside := []
+	var closest := INF
+	for seed_value in 200:
+		var sites: Dictionary = Province.create_for_seed(seed_value)["sites"]
+		var spots := sites.values().map(func(s): return Vector2(s["x"], s["y"]))
+		for i in spots.size():
+			if not inside.has_point(spots[i]):
+				outside.append(sites.values()[i]["name"])
+			for j in i:
+				closest = minf(closest, spots[i].distance_to(spots[j]))
+	ok(outside.is_empty(), "every site lies inside the map on 200 seeds (%d outside)" % outside.size())
+	ok(closest > 30.0, "no two sites are drawn on top of each other (closest %.0f apart)" % closest)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var prov := Province.create_for_seed(1)
+	var strays := 0
+	for i in 200:
+		var site: Dictionary = Province._new_find(prov, rng, "remote_1")["site"]
+		strays += 0 if inside.has_point(Vector2(site["x"], site["y"])) else 1
+	ok(strays == 0, "a find beside a remote wild lies inside the map too")
+
+
+## Labels stay on the map and keep off markers, the key and each other.
+func _check_map_labels() -> void:
+	var view = load("res://main.gd").ProvinceMapView
+	var area := Vector2(300, 200)
+	var text := Vector2(80, 20)
+	var markers: Array[Rect2] = [Rect2(100, 90, 20, 20), Rect2(270, 90, 20, 20), Rect2(130, 90, 20, 20)]
+	var texts: Array[Vector2] = [text, text, text]
+	var spots: Array = view.place_labels(markers, texts, area, [Rect2(0, 120, 90, 80)])
+	ok(spots[1].position.x == 187.0, "a label with no room on the right goes to the left")
+	var clash := 0
+	for i in spots.size():
+		if not Rect2(Vector2.ZERO, area).encloses(spots[i]) or spots[i].intersects(Rect2(0, 120, 90, 80)):
+			clash += 1
+		for m in markers:
+			clash += 1 if spots[i].intersects(m) else 0
+		for j in i:
+			clash += 1 if spots[i].intersects(spots[j]) else 0
+	ok(clash == 0, "labels keep off markers, the key and each other (%d clashes)" % clash)
 
 
 ## The rival id pursuing a given aim, or "" if none.
