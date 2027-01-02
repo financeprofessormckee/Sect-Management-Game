@@ -35,7 +35,7 @@ func _process(_delta: float) -> bool:
 			main.end_year()
 		# Switch to the province tab and repaint the map so the key and shapes show.
 		for i in main.tabs.get_tab_count():
-			if main.tabs.get_tab_title(i) == "Province":
+			if main.tabs.get_tab_title(i).begins_with("Province"):
 				main.tabs.current_tab = i
 		main._refresh_province()
 		return false

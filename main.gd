@@ -8,6 +8,7 @@ const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
 const Province := preload("res://sim/province.gd")
+const Tide := preload("res://sim/tide.gd")
 
 var state: Dictionary
 var policy: Dictionary
@@ -30,6 +31,9 @@ var claim_boxes := {}
 var explore_box: VBoxContainer
 var explore_boxes := {}
 var rivals_tree: Tree
+var tide_box: VBoxContainer
+var tide_choices := {}
+var tide_odds := {}
 
 
 func _ready() -> void:
@@ -185,6 +189,8 @@ func _build_province() -> void:
 	province_header = Label.new()
 	province_header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	side.add_child(province_header)
+	tide_box = VBoxContainer.new()
+	side.add_child(tide_box)
 	side.add_child(HSeparator.new())
 	side.add_child(_bold("Holdings of the Abbey"))
 	owned_tree = Tree.new()
@@ -237,12 +243,13 @@ func _refresh_province() -> void:
 	for sid in prov["sites"]:
 		var site: Dictionary = prov["sites"][sid]
 		var col := _owner_color(site["owner"])
-		nodes.append({"x": float(site["x"]), "y": float(site["y"]), "name": site["name"], "fill": col[0], "edge": col[1], "kind": site["kind"], "border": site["border"]})
+		nodes.append({"x": float(site["x"]), "y": float(site["y"]), "name": site["name"], "fill": col[0], "edge": col[1], "kind": site["kind"], "border": site["border"], "threat": Tide.fronts(state).has(sid)})
 	map_view.nodes = nodes
 	map_view.queue_redraw()
 	var t := Province.territory(state)
 	province_header.text = "Mission cap ×%.2f   ·   Rent %d stones/yr   ·   %d holdings   ·   Treasury %d stones" % [
 		Province.mission_cap_mult(state), roundi(t["rent"]), t["owned"].size(), roundi(state["treasury"])]
+	_refresh_tide()
 	owned_tree.clear()
 	var root := owned_tree.create_item()
 	var owned_sorted: Array = t["owned"].duplicate()
@@ -309,6 +316,56 @@ func _choose_site(other: Dictionary, sid: String, on: bool) -> void:
 	if on and other.has(sid):
 		other[sid].set_pressed_no_signal(false)
 	_read_inputs()
+
+
+## The fronts of a foretold tide and where each elder is to stand. Empty in a quiet year.
+func _refresh_tide() -> void:
+	for c in tide_box.get_children():
+		c.queue_free()
+	tide_choices.clear()
+	tide_odds.clear()
+	var fronts := Tide.fronts(state)
+	tide_box.visible = not fronts.is_empty()
+	var page := tabs.get_tab_idx_from_control(map_view.get_parent())
+	tabs.set_tab_title(page, "Province" if fronts.is_empty() else "Province: the beasts are coming")
+	if fronts.is_empty():
+		return
+	tide_box.add_child(HSeparator.new())
+	tide_box.add_child(_bold("The beasts come this year"))
+	var note := _label("The fronts are ringed in red on the map. A holding that falls loses a level, and one at level 1 is lost. The Abbey is never lost, but its walls and arrays suffer. An elder who dislikes you holds back.")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tide_box.add_child(note)
+	var order := fronts.keys()
+	order.sort_custom(func(a, b): return fronts[a] > fronts[b] if fronts[a] != fronts[b] else a < b)
+	for sid in order:
+		tide_odds[sid] = _label("")
+		tide_box.add_child(tide_odds[sid])
+	tide_box.add_child(_bold("Where each elder stands"))
+	for hall in C.HALLS:
+		var e: Dictionary = state["elders"][hall]
+		if e["seclusion"] > 0:
+			tide_box.add_child(_label("%s is in seclusion" % e["name"]))
+			continue
+		tide_box.add_child(_label("Strength %d: %s" % [roundi(Tide.elder_power(state, hall)), e["name"]]))
+		var b := OptionButton.new()
+		for sid in order:
+			b.add_item(state["province"]["sites"][sid]["name"])
+			b.set_item_metadata(b.item_count - 1, sid)
+			if sid == policy["fronts"].get(hall, "seat"):
+				b.select(b.item_count - 1)
+		b.item_selected.connect(func(_i): _read_inputs(); _update_tide_odds())
+		tide_choices[hall] = b
+		tide_box.add_child(b)
+	_update_tide_odds()
+
+
+func _update_tide_odds() -> void:
+	var fronts := Tide.fronts(state)
+	var power := Tide.defence(state, policy["fronts"], state["formation"])
+	for sid in tide_odds:
+		var site: Dictionary = state["province"]["sites"][sid]
+		var odds := "%d%% to hold" % roundi(Tide.hold_chance(power[sid], fronts[sid]) * 100.0) if power[sid] > 0.0 else "nobody there"
+		tide_odds[sid].text = "%s, level %d\n      Beasts %d, %s" % [site["name"], site["developed"], roundi(fronts[sid]), odds]
 
 
 ## Fill and edge colour for a site, by who holds it.
@@ -406,6 +463,9 @@ func _read_inputs() -> void:
 	policy["audits"] = C.HALLS.filter(func(h): return inputs["audit_" + h].button_pressed)
 	policy["claims"] = claim_boxes.keys().filter(func(sid): return sid in claim_boxes and claim_boxes[sid].button_pressed)
 	policy["explore"] = explore_boxes.keys().filter(func(sid): return sid in explore_boxes and explore_boxes[sid].button_pressed)
+	policy["fronts"] = {}
+	for hall in tide_choices:
+		policy["fronts"][hall] = tide_choices[hall].get_selected_metadata()
 	_update_projection()
 
 
@@ -611,6 +671,8 @@ class ProvinceMapView extends Control:
 			var edge: Color = n["edge"]
 			var shape: int = _site_shape(n.get("kind", "wild"), n.get("border", false))
 			var r: float = _site_radius(shape, n.get("kind", "wild") == "seat")
+			if n.get("threat", false):
+				draw_circle(Vector2(nx, ny), r + 4.0, Color(1.0, 0.25, 0.2))
 			_draw_shape(Vector2(nx, ny), r, shape, fill, edge)
 			if n.get("kind", "wild") == "seat":
 				_draw_seat_mark(Vector2(nx, ny), r, edge)

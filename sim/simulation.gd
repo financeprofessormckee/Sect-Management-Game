@@ -9,6 +9,7 @@ const Cult := preload("res://sim/cultivation.gd")
 const Econ := preload("res://sim/economy.gd")
 const Province := preload("res://sim/province.gd")
 const Elders := preload("res://sim/elders.gd")
+const Tide := preload("res://sim/tide.gd")
 const Report := preload("res://sim/report.gd")
 
 
@@ -31,6 +32,8 @@ static func sanitize(policy: Dictionary) -> Dictionary:
 		p["stipend"][r] = maxf(0.0, float(p["stipend"][r]))
 	for k in ["dues", "reward", "borrow", "repay", "restock"]:
 		p[k] = maxf(0.0, float(p[k]))
+	if not p.get("fronts") is Dictionary:
+		p["fronts"] = {}
 	p["recruits"] = clampi(int(p["recruits"]), 0, 200)
 	p["noble_quota"] = clampf(float(p["noble_quota"]), 0.0, 1.0)
 	if p["promotion"] != "favor":
@@ -62,10 +65,13 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		state["treasury"] -= paid
 		financing["Loans repaid"] = -paid
 
+	var arrays: float = state["formation"]   # as they stood when the player placed the elders
 	var halls := Econ.halls(state, policy, prov)
 	var dev := Province.develop(state, policy.get("claims", []))
 	for e in dev["events"]:
 		events.append(e)
+	var tide := Tide.strike(state, policy["fronts"], arrays)
+	events.append_array(tide["events"])
 	var rivals := Province.rivals_turn(state, NewGame.sect_power(state))
 	for e in rivals["events"]:
 		events.append(e)
@@ -143,6 +149,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	if state["game_over"] != "":
 		events.append(state["game_over"])
 	state["requests"] = Elders.requests(state)
+	var foretold := Tide.foretell(state)
 
 	var totals := {"income": 0.0, "expenses": 0.0}
 	for k in ledger_in:
@@ -179,6 +186,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"elders": _elder_rows(state),
 		"requests": state["requests"],
 		"recruits": policy["recruits"],
+		"tide": {"fronts": tide["fronts"], "held": tide["held"], "fell": tide["fell"].size(), "lost": tide["lost"].size(), "wounded": tide["wounded"], "coming": foretold.map(func(sid): return state["province"]["sites"][sid]["name"])},
 		"events": events,
 		"policy": policy,
 		"game_over": state["game_over"],
