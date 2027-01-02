@@ -15,6 +15,8 @@ This is an **early demo**. [Tell me what you think](https://github.com/financepr
 3. Look over your elders and disciples on the **Roster** tab.
 4. Choose **End the year**.
 
+Your elders explain the rest over the first three years. Each of them wants something, so weigh what they say.
+
 If enough elders lose patience with you, they vote you out.
 
 ## No saves yet
