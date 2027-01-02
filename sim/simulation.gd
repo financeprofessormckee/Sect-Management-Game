@@ -10,6 +10,7 @@ const Econ := preload("res://sim/economy.gd")
 const Province := preload("res://sim/province.gd")
 const Elders := preload("res://sim/elders.gd")
 const Report := preload("res://sim/report.gd")
+const Petition := preload("res://sim/petition.gd")
 
 
 static func new_game(seed_value: int) -> Dictionary:
@@ -45,6 +46,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var rng: RandomNumberGenerator = state["rng"]
 	var policy := sanitize(raw_policy)
 	var prov: Dictionary = Province.territory(state)
+	var court := Petition.open(state, policy)
 	var req: Dictionary = state["requests"]
 	var opening: float = state["treasury"]
 	var ledger_in := {}
@@ -87,6 +89,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	ledger_out["Pensions"] = Econ.pension_cost(state)
 	ledger_out["Loan interest"] = Econ.interest_due(state)
 	ledger_out["Recruitment"] = policy["recruits"] * C.RECRUIT_COST
+	ledger_out["Petition at court"] = court
 	ledger_out["Treasure Pavilion restock"] = policy["restock"]
 	ledger_out["Territory development"] = dev["spent"]
 	ledger_out["Exploration"] = exped["spent"]
@@ -142,6 +145,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	state["game_over"] = Elders.no_confidence(state)
 	if state["game_over"] != "":
 		events.append(state["game_over"])
+	events.append_array(Petition.review(state))
 	state["requests"] = Elders.requests(state)
 
 	var totals := {"income": 0.0, "expenses": 0.0}
@@ -176,6 +180,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"formation": state["formation"],
 		"halls": {"effective": halls["effective"], "skim": halls["skim"], "compliance": halls["compliance"], "herb_factor": halls["herb_factor"]},
 		"elder_notes": elder_notes,
+		"ending": Petition.ending(state) if state.get("immediacy", 0) == state["year"] else "",
 		"elders": _elder_rows(state),
 		"requests": state["requests"],
 		"recruits": policy["recruits"],

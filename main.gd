@@ -6,6 +6,7 @@ extends Control
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
+const Petition := preload("res://sim/petition.gd")
 const Names := preload("res://sim/names.gd")
 const Province := preload("res://sim/province.gd")
 
@@ -19,6 +20,8 @@ var ledger_text: RichTextLabel
 var ledger_button: Button
 var roster: Tree
 var budget_box: VBoxContainer
+var petition_text: Label
+var petition_check: CheckBox
 var projection: Label
 var inputs := {}
 var stipend_costs: Array[Label] = []
@@ -152,6 +155,41 @@ func _build_budget() -> void:
 	money.add_child(_spin("repay", 0, 50000, 100))
 
 
+func _build_petition() -> void:
+	var box := VBoxContainer.new()
+	box.name = "Petition"
+	box.add_theme_constant_override("separation", 12)
+	tabs.add_child(box)
+	petition_text = _label("")
+	petition_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(petition_text)
+	petition_check = CheckBox.new()
+	petition_check.text = "Send the petition this year, at %d stones a year" % int(C.PETITION_COST)
+	petition_check.toggled.connect(func(_on): _read_inputs())
+	box.add_child(petition_check)
+
+
+func _refresh_petition() -> void:
+	petition_check.visible = not Petition.granted(state) and not Petition.under_review(state)
+	petition_check.disabled = not Petition.can_file(state)
+	petition_check.set_pressed_no_signal(policy.get("petition", false) and not petition_check.disabled)
+	if Petition.granted(state):
+		petition_text.text = "The Abbey has been free under the Emperor since year %d. Nothing more is asked of you, and you may go on for as long as you like." % state["immediacy"]
+		return
+	var t := "Imperial immediacy is what you were put in this chair to win. A sect that has it answers to the Emperor alone. Send a petition, and his inspectors watch the sect for %d years. At the close of each one, all of this must still be true:\n\n" % C.PETITION_YEARS
+	for d in Petition.demands(state):
+		t += "%s  %s\n" % ["Met:" if d["met"] else "Not yet:", d["text"]]
+	t += "\nHow the council would vote today:\n"
+	for hall in C.HALLS:
+		var e: Dictionary = state["elders"][hall]
+		t += "%s: %s (satisfaction %d, consents from %d)\n" % [e["name"], "for" if Petition.votes_for(e) else "against", int(e["sat"]), int(C.PETITION_SAT)]
+	if Petition.under_review(state):
+		t += "\nThe petition is before the Emperor, and %d of %d years have passed inspection. The court costs %d stones each year." % [state["petition"]["years"], C.PETITION_YEARS, int(C.PETITION_COST)]
+	elif Petition.next_year(state) > state["year"]:
+		t += "\nThe last petition was dismissed. Hochhimmel will read another from year %d." % Petition.next_year(state)
+	petition_text.text = t
+
+
 func _build_roster() -> void:
 	roster = Tree.new()
 	roster.name = "Roster"
@@ -226,6 +264,7 @@ func _build_province() -> void:
 	rivals_tree.custom_minimum_size = Vector2(0, 160)
 	rivals_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side.add_child(rivals_tree)
+	_build_petition()   # the next tab along
 
 
 ## Paints the map and refreshes the holdings list and the develop checkboxes.
@@ -394,6 +433,7 @@ func _write_inputs() -> void:
 func _read_inputs() -> void:
 	for hall in C.HALLS:
 		policy["budgets"][hall] = inputs["budget_" + hall].value
+	policy["petition"] = petition_check.button_pressed and petition_check.visible and not petition_check.disabled
 	for r in C.REALMS.size():
 		policy["stipend"][r] = inputs["stipend_%d" % r].value
 	for r in 4:
@@ -461,6 +501,7 @@ func _refresh() -> void:
 	ledger_text.text = _ledger_bbcode()
 	_write_inputs()
 	_fill_roster()
+	_refresh_petition()
 	_refresh_province()
 
 
@@ -470,6 +511,8 @@ func report_text() -> String:
 	if not rep.has("summary"):
 		return "[b]%s, Outer Affairs[/b]\n\nSect Master, the council chose you because nobody stronger would take the chair. The sect has %d disciples, %d spirit stones in the treasury and five elders who each know what you should do with them.\n\nSet the year's budgets, then end the year. I will report when it closes." % [outer, state["disciples"].size(), state["treasury"]]
 	var t := "[b]Year %d report from %s, Outer Affairs[/b]\n\n" % [rep["year"], outer]
+	if rep.get("ending", "") != "":
+		t = "[b]Imperial immediacy[/b]\n\n" + rep["ending"] + "\n\n" + t
 	for line in rep["summary"]:
 		t += line + "\n\n"
 	if rep["events"].size() > 0:

@@ -4,7 +4,7 @@ Govern a sect of immortal cultivators in a faux Holy Roman Empire. You are the S
 
 **Play it:** https://financeprofessormckee.github.io/Sect-Management-Game/
 
-This is the first playable piece of a larger game, and the title is a working one. The design is tuned for about 30 years of play, and nothing marks the end. It runs in a browser on a computer. The screens are too wide for a phone. The first visit downloads about 10 MB.
+This is the first playable piece of a larger game, and the title is a working one. The design is tuned for about 30 years of play, and it ends, if you let it, with a petition to the Emperor: see the **Petition** tab. It runs in a browser on a computer. The screens are too wide for a phone. The first visit downloads about 10 MB.
 
 This is an **early demo**. [Tell me what you think](https://github.com/financeprofessormckee/Sect-Management-Game/issues), above all where you were bored, confused or stuck.
 

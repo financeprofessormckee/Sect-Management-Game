@@ -134,6 +134,7 @@ static func default_policy(state: Dictionary) -> Dictionary:
 		stipend.append(roundf(C.RATION[r] * 0.75))
 	return {
 		"budgets": budgets,
+		"petition": false,
 		"stipend": stipend,
 		"dues": 3.0,
 		"reward": 6.0,
