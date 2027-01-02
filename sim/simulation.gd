@@ -35,6 +35,10 @@ static func sanitize(policy: Dictionary) -> Dictionary:
 	p["noble_quota"] = clampf(float(p["noble_quota"]), 0.0, 1.0)
 	if p["promotion"] != "favor":
 		p["promotion"] = "merit"
+	if not C.EXPEDITION_PARTIES.has(p.get("explore_party")):
+		p["explore_party"] = C.EXPEDITION_PARTY_DEFAULT
+	if not C.EXPEDITION_ORDERS.has(p.get("explore_orders")):
+		p["explore_orders"] = C.EXPEDITION_ORDERS_DEFAULT
 	return p
 
 
@@ -69,7 +73,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var rivals := Province.rivals_turn(state, NewGame.sect_power(state))
 	for e in rivals["events"]:
 		events.append(e)
-	var exped := Province.explore(state, policy.get("explore", []), dev["spent"])
+	var exped := Province.explore(state, policy.get("explore", []), dev["spent"], policy["explore_party"], policy["explore_orders"])
 	for e in exped["events"]:
 		events.append(e)
 	var prov_end := Province.territory(state)
@@ -127,6 +131,9 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 
 	var prog := Cult.progress_year(state, policy, rng)
 	var deaths := Cult.age_and_bury(state, halls["mission_death_mult"], rng)
+	deaths["expeditions"] = exped["dead"].size()
+	for d in exped["dead"]:
+		deaths["by_realm"][d["realm"]] += 1
 	events.append_array(bt["notable"])
 	events.append_array(Elders.cultivate(state, rng))
 	state["pavilion_stock"] *= 1.0 - C.PAVILION_SPOIL
@@ -182,7 +189,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"events": events,
 		"policy": policy,
 		"game_over": state["game_over"],
-		"province": {"owned": prov_end["owned"], "rent": roundi(prov_end["rent"]), "mission_mult": 1.0 + prov_end["mission"] * C.PROVINCE_MISSION_PER_YIELD, "finds": state["province"]["finds"].size(), "found_this_year": exped["finds"].size(), "revealed_this_year": exped["revealed"].size(), "raided": rivals["raided"], "seized": rivals["seized"], "claimed": rivals["claimed"]},
+		"province": {"owned": prov_end["owned"], "rent": roundi(prov_end["rent"]), "mission_mult": 1.0 + prov_end["mission"] * C.PROVINCE_MISSION_PER_YIELD, "finds": state["province"]["finds"].size(), "found_this_year": exped["finds"].size(), "revealed_this_year": exped["revealed"].size(), "expedition_dead": exped["dead"].size(), "expedition_hurt": exped["hurt"].size(), "raided": rivals["raided"], "seized": rivals["seized"], "claimed": rivals["claimed"]},
 	}
 	report["summary"] = Report.summary(state, report)
 	state["last_report"] = report

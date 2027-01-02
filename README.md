@@ -53,7 +53,7 @@ After the first import (`godot --headless --path . --editor --import`), run:
 godot --headless --path . --script res://tests/run_tests.gd
 ```
 
-Expect `TOTAL: 80 passed, 0 failed`. To watch a scripted player for 30 years, run `res://tests/agent/playtest.gd` the same way with `-- --strategy=steward --seed=1`.
+Expect `TOTAL: 100 passed, 0 failed`. To watch a scripted player for 30 years, run `res://tests/agent/playtest.gd` the same way with `-- --strategy=steward --seed=1`.
 
 ## Contributing
 

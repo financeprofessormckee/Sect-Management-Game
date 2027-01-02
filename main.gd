@@ -29,6 +29,8 @@ var province_header: Label
 var claim_boxes := {}
 var explore_box: VBoxContainer
 var explore_boxes := {}
+var explore_odds := {}
+var explore_note: Label
 var rivals_tree: Tree
 
 
@@ -209,6 +211,13 @@ func _build_province() -> void:
 	enote.text = "An expedition into an unclaimed border wild charts a hidden remote wild or uncovers a new resource site to claim. Remote wilds stay hidden until explored."
 	enote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	side.add_child(enote)
+	side.add_child(_label("Who goes, to every wild you mark"))
+	side.add_child(_choice("explore_party", C.EXPEDITION_PARTIES))
+	side.add_child(_label("Their orders"))
+	side.add_child(_choice("explore_orders", C.EXPEDITION_ORDERS))
+	explore_note = _label("")
+	explore_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(explore_note)
 	explore_box = VBoxContainer.new()
 	side.add_child(explore_box)
 	side.add_child(HSeparator.new())
@@ -276,18 +285,24 @@ func _refresh_province() -> void:
 	for c in explore_box.get_children():
 		c.queue_free()
 	explore_boxes.clear()
+	explore_odds.clear()
 	var exp: Array = Province.explorable(state)
 	exp.sort_custom(func(a, b): return prov["sites"][a]["name"] < prov["sites"][b]["name"])
 	for sid in exp:
 		var site: Dictionary = prov["sites"][sid]
 		var cb := CheckBox.new()
-		cb.text = "%s — %d stones" % [site["name"], int(C.PROVINCE_EXPLORE_COST)]
+		cb.text = "%s: %s danger" % [site["name"], C.DANGER_LABEL[Province.danger(site)]]
 		cb.toggled.connect(func(on): _choose_site(claim_boxes, sid, on))
 		cb.set_pressed_no_signal(sid in policy["explore"])
 		explore_boxes[sid] = cb
 		explore_box.add_child(cb)
+		var odds := _label("")
+		odds.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+		explore_odds[sid] = odds
+		explore_box.add_child(odds)
 	if exp.size() == 0:
 		explore_box.add_child(_label("Nothing left to explore here yet."))
+	_update_odds()
 	# Fill the rival sects table from their current standing.
 	rivals_tree.clear()
 	var rroot := rivals_tree.create_item()
@@ -302,6 +317,17 @@ func _refresh_province() -> void:
 		it.set_text(1, _aim_name(r.get("aim", "")))
 		it.set_text(2, "%0.1f" % float(r.get("power", 1.0)))
 		it.set_text(3, "%0.1f" % float(r.get("prestige", 0.0)))
+
+
+## Shows what the chosen party and orders would mean in each wild, and how many such parties
+## the sect can raise.
+func _update_odds() -> void:
+	var party: String = policy["explore_party"]
+	for sid in explore_odds:
+		var o := Province.expedition_odds(state, sid, party, policy["explore_orders"])
+		explore_odds[sid].text = "      Find %d%%, hurt %d%%, dead %d%%" % [roundi(o["find"] * 100.0), roundi(o["harm"] * 100.0), roundi(o["death"] * 100.0)]
+	var can := Province.parties_available(state, party)
+	explore_note.text = "Each party costs %d stones. Names are drawn by lot and nobody goes twice in a year. The strongest of the three leads and runs twice the risk. Hurt and dead are the chances that it happens to at least one of them. Enough are fit for %d %s." % [int(C.EXPEDITION_PARTIES[party]["cost"]), can, "party" if can == 1 else "parties"]
 
 
 ## A wild is either claimed or explored in a year, so ticking one box clears its twin in `other`.
@@ -338,6 +364,19 @@ func _aim_name(aim: String) -> String:
 		"expand": return "Expand"
 		"court": return "Court"
 	return aim
+
+
+## A dropdown over a table of options from the config. Writes the chosen key to the policy.
+func _choice(key: String, options: Dictionary) -> OptionButton:
+	var b := OptionButton.new()
+	for id in options:
+		b.add_item(options[id]["label"])
+		b.set_item_metadata(b.item_count - 1, id)
+	b.fit_to_longest_item = false
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.item_selected.connect(func(_i): _read_inputs(); _update_odds())
+	inputs[key] = b
+	return b
 
 
 func _grid(title: String, cols: int) -> GridContainer:
@@ -387,6 +426,10 @@ func _write_inputs() -> void:
 		inputs[k].set_value_no_signal(policy[k])
 	inputs["noble_quota"].set_value_no_signal(policy["noble_quota"] * 100.0)
 	inputs["promotion"].select(1 if policy["promotion"] == "favor" else 0)
+	for k in ["explore_party", "explore_orders"]:
+		for i in inputs[k].item_count:
+			if inputs[k].get_item_metadata(i) == policy[k]:
+				inputs[k].select(i)
 	_update_projection()
 
 
@@ -403,6 +446,8 @@ func _read_inputs() -> void:
 	policy["recruits"] = int(inputs["recruits"].value)
 	policy["noble_quota"] = inputs["noble_quota"].value / 100.0
 	policy["promotion"] = "favor" if inputs["promotion"].selected == 1 else "merit"
+	for k in ["explore_party", "explore_orders"]:
+		policy[k] = inputs[k].get_selected_metadata()
 	policy["audits"] = C.HALLS.filter(func(h): return inputs["audit_" + h].button_pressed)
 	policy["claims"] = claim_boxes.keys().filter(func(sid): return sid in claim_boxes and claim_boxes[sid].button_pressed)
 	policy["explore"] = explore_boxes.keys().filter(func(sid): return sid in explore_boxes and explore_boxes[sid].button_pressed)
@@ -429,7 +474,7 @@ func _update_projection() -> void:
 		claim_cost += Province.dev_cost(state["province"]["sites"][sid])
 	if claim_cost > 0.0:
 		t += "  Territory %d stones." % roundi(claim_cost)
-	var explore_cost: float = policy["explore"].size() * C.PROVINCE_EXPLORE_COST
+	var explore_cost: float = policy["explore"].size() * C.EXPEDITION_PARTIES[policy["explore_party"]]["cost"]
 	if explore_cost > 0.0:
 		t += "  Exploration %d stones." % int(explore_cost)
 	if income > 0.0:
@@ -447,7 +492,7 @@ func end_year() -> void:
 	# where the player had simply granted what was asked.
 	for hall in C.HALLS:
 		next["budgets"][hall] = policy["budgets"][hall]
-	for k in ["stipend", "sponsor", "reward", "dues", "recruits", "noble_quota", "promotion"]:
+	for k in ["stipend", "sponsor", "reward", "dues", "recruits", "noble_quota", "promotion", "explore_party", "explore_orders"]:
 		next[k] = policy[k]
 	policy = next
 	_refresh()

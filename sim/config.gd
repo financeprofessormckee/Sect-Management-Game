@@ -132,9 +132,34 @@ const PROVINCE_DEV_STEP := 0.4     # each further level costs this fraction more
 ## Exploration (milestone 2). Sending disciples into an unclaimed border wild costs stones
 ## and, on a success, either charts a hidden remote wild (bringing it within reach) or
 ## uncovers a new resource site the sect can claim.
-const PROVINCE_EXPLORE_COST := 150.0   # stones an expedition into one border wild costs
-const PROVINCE_FIND_CHANCE := 0.7      # chance an expedition turns up something notable
+const PROVINCE_EXPLORE_COST := 150.0   # stones the usual expedition into one border wild costs
 const PROVINCE_REVEAL_SHARE := 0.5     # of successes, this share charts a remote wild vs. a find
+
+## Who goes on an expedition and what they risk. A wild's danger is its tier, one worse where
+## the work is bounty hunting. Peril is the danger's weight against the party's own power, from
+## 0 (no danger) towards 1 (hopeless): it makes finds rarer and wounds likelier and deadlier.
+## A stronger party eats better rations on the road, so it costs more stones to send.
+const EXPEDITION_PARTIES := {
+	"novitiates": {"label": "Three Novitiates", "cost": 100.0, "realms": [0, 0, 0]},
+	"pneuma": {"label": "Three from Pneuma Gathering", "cost": PROVINCE_EXPLORE_COST, "realms": [1, 1, 1]},
+	"lapis": {"label": "Two from Pneuma, led from Lapis", "cost": 250.0, "realms": [2, 1, 1]},
+}
+const EXPEDITION_ORDERS := {
+	"careful": {"label": "Turn back at the first wound", "find": 0.7, "harm": 0.4},
+	"bold": {"label": "Press on, whatever it costs", "find": 1.0, "harm": 1.0},
+}
+const EXPEDITION_PARTY_DEFAULT := "pneuma"
+const EXPEDITION_ORDERS_DEFAULT := "careful"
+const DANGER_LABEL := ["none", "low", "moderate", "high", "deadly"]
+const DANGER_WEIGHT := [0.0, 4.0, 9.0, 16.0, 25.0]   # in the units of NewGame.power_of
+const EXPEDITION_FIND_BASE := 0.9      # chance of a find with nothing in the way
+const EXPEDITION_FIND_PERIL := 0.45    # how much of that chance full peril takes away
+const EXPEDITION_HARM := 0.5           # chance per member of a wound at full peril, pressing on
+const EXPEDITION_LEADER_HARM := 2.0    # the strongest member goes first and risks this many times more
+const EXPEDITION_DEATH_SHARE := 0.5    # share of wounds that kill at full peril
+const EXPEDITION_INJURY_YEARS := [2, 6]
+const EXPEDITION_DEATH_MOOD := 2.0     # mood each death costs every disciple of the same realm
+const EXPEDITION_FIND_MOOD := 5.0      # mood a find gives those who came back with it
 
 ## Rivals (large build, milestone 3). Five rival sects act on their own aim once a year:
 ## the raiders damage holdings, the developers and expansionists take ground, the

@@ -30,6 +30,12 @@ static func summary(state: Dictionary, rep: Dictionary) -> Array:
 	if lost + gone > 0:
 		lines.append("We lost %d to age, %d on missions and %d to failed breakthroughs. %d left us." % [dead["old_age"], dead["missions"], dead["breakthrough"], gone])
 	var pv: Dictionary = rep.get("province", {})
+	var toll: int = pv.get("expedition_dead", 0)
+	var wounded: int = pv.get("expedition_hurt", 0)
+	if toll > 0:
+		lines.append("The wilds kept %d of the disciples we sent into them%s. Their friends have asked me who gave the order." % [toll, ", and %d came back wounded" % wounded if wounded > 0 else ""])
+	elif wounded > 0:
+		lines.append("%d came back wounded from the wilds. None died." % wounded)
 	if pv.get("seized", 0) > 0:
 		lines.append("Rival sects seized %d of our holdings this year; the province closes in." % pv["seized"])
 	elif pv.get("raided", 0) > 0:
@@ -76,7 +82,7 @@ static func history_row(rep: Dictionary) -> Dictionary:
 		"realms": rep["realms"].duplicate(),
 		"breakthroughs": bt["successes"].duplicate(),
 		"attempts": bt["attempts"],
-		"deaths": dead["old_age"] + dead["missions"] + dead["breakthrough"],
+		"deaths": dead["old_age"] + dead["missions"] + dead["breakthrough"] + dead.get("expeditions", 0),
 		"bt_deaths": dead["breakthrough"],
 		"departures": rep["departures"]["defected"] + rep["departures"]["quit"],
 		"bm_rate": rep["black_market_rate"],

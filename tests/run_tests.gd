@@ -34,6 +34,8 @@ func _init() -> void:
 	_check_soft_resistance()
 	_check_province()
 	_check_exploration()
+	_check_expedition_odds()
+	_check_expedition_losses()
 	_check_rivals()
 	_check_province_orders()
 	_check_older_states()
@@ -46,6 +48,7 @@ func _process(_delta: float) -> bool:
 	if map_spy == null:
 		_check_ui_loads()
 		_check_planned_spending()
+		_check_expedition_orders_screen()
 		_add_map_spy()
 		return false
 	_check_map_drawing()
@@ -209,6 +212,148 @@ func _check_exploration() -> void:
 	ok(JSON.stringify(a["history"]) == JSON.stringify(b["history"]), "exploration replays identically for the same seed")
 	ok(a["finds"] + a["revealed"] > 0, "an exploring campaign charts or finds territory (%d + %d)" % [a["finds"], a["revealed"]])
 	ok(a["worst_check"] < 0.01, "the ledger ties out every year while exploring (worst %.4f)" % a["worst_check"])
+
+
+## A bare state for one expedition: the given disciples, one wild of the given tier, and money.
+func _expedition_state(people: Array, tier: int, rng: RandomNumberGenerator) -> Dictionary:
+	var cp := 0.0
+	for d in people:
+		cp += d["cp"]
+	return {"treasury": 10000.0, "rng": rng, "disciples": people, "cp_outstanding": cp, "province": {"finds": [], "sites": {
+		"w": {"id": "w", "name": "the wild", "kind": "wild", "tier": tier, "specialty": "ore", "x": 0.0, "y": 0.0, "border": true, "developed": 0, "owner": "", "integrity": 1.0}}}}
+
+
+func _people(count: int, realm: int) -> Array:
+	var out := []
+	for i in count:
+		out.append({"id": realm * 100 + i, "name": "Person %d" % (realm * 100 + i), "realm": realm, "stage": 0, "injured": 0, "sat": 60.0, "cp": 10.0})
+	return out
+
+
+## The odds shown before a party leaves, against values worked by hand and against what happens.
+func _check_expedition_odds() -> void:
+	# Three Pneuma disciples at the first stage have strength 3 x 3.5 = 10.5. A moderate danger
+	# weighs 9, so peril is 9 / 19.5 = 0.4615. Pressing on, a find comes at 0.9 - 0.45 x 0.4615 =
+	# 0.6923. The leader is hurt at 0.5 x 2 x 0.4615 = 0.4615 and the others at 0.2308, so someone
+	# is hurt at 1 - 0.5385 x 0.7692^2 = 0.6814. Half the peril of those wounds kill, 0.2308, so
+	# someone dies at 1 - (1 - 0.1065) x (1 - 0.0533)^2 = 0.1992.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20
+	var o := Province.expedition_odds(_expedition_state(_people(3, 1), 2, rng), "w", "pneuma", "bold")
+	ok(absf(o["find"] - 0.6923) < 0.001 and absf(o["harm"] - 0.6814) < 0.001 and absf(o["death"] - 0.1992) < 0.001, "expedition odds match a case worked by hand (%.4f, %.4f, %.4f)" % [o["find"], o["harm"], o["death"]])
+
+	# Send the same party 4,000 times under each order and count.
+	for orders in C.EXPEDITION_ORDERS:
+		var n := 4000
+		var found := 0
+		var harmed := 0
+		var deadly := 0
+		for i in n:
+			var s := _expedition_state(_people(3, 1), 2, rng)
+			var res := Province.explore(s, ["w"], 0.0, "pneuma", orders)
+			found += res["finds"].size()
+			harmed += 1 if res["dead"].size() + res["hurt"].size() > 0 else 0
+			deadly += 1 if res["dead"].size() > 0 else 0
+		o = Province.expedition_odds(_expedition_state(_people(3, 1), 2, rng), "w", "pneuma", orders)
+		ok(absf(float(found) / n - o["find"]) < 0.03 and absf(float(harmed) / n - o["harm"]) < 0.03 and absf(float(deadly) / n - o["death"]) < 0.03,
+			"what happens to 4,000 parties told '%s' matches the odds shown (find %.3f of %.3f, hurt %.3f of %.3f, dead %.3f of %.3f)" % [orders, float(found) / n, o["find"], float(harmed) / n, o["harm"], float(deadly) / n, o["death"]])
+
+	# Every choice has a price: no party or order is better on every count.
+	var s := Sim.new_game(4)
+	var novice := Province.expedition_odds(s, "wild_1", "novitiates", "bold")
+	var pneuma := Province.expedition_odds(s, "wild_1", "pneuma", "bold")
+	var lapis := Province.expedition_odds(s, "wild_1", "lapis", "bold")
+	ok(novice["death"] > pneuma["death"] and pneuma["death"] > lapis["death"] and novice["find"] < pneuma["find"] and pneuma["find"] < lapis["find"], "a stronger party finds more and loses fewer")
+	var parties := C.EXPEDITION_PARTIES
+	ok(parties["novitiates"]["cost"] < parties["pneuma"]["cost"] and parties["pneuma"]["cost"] < parties["lapis"]["cost"], "a stronger party costs more stones")
+	var careful := Province.expedition_odds(s, "wild_1", "pneuma", "careful")
+	ok(careful["death"] < pneuma["death"] and careful["find"] < pneuma["find"], "turning back early saves lives and costs finds")
+	var sites: Dictionary = s["province"]["sites"]
+	ok(Province.danger(sites["wild_0"]) == 1 and Province.danger(sites["wild_1"]) == 2 and Province.danger(sites["wild_5"]) == 4, "danger follows a wild's tier, one worse for a bounty site")
+
+
+## What an expedition does to the people sent on it.
+func _check_expedition_losses() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21
+	var bad_books := false
+	var bad_wounds := false
+	var bad_mood := false
+	var ghosts := 0      # finds reported by parties with no survivors
+	var wiped_out := 0
+	var died := 0
+	for i in 3000:
+		var people := _people(4, 0)   # three go, one stays home
+		var s := _expedition_state(people.duplicate(), 4, rng)
+		var res := Province.explore(s, ["w"], 0.0, "novitiates", "bold")
+		var dead: Array = res["dead"]
+		died += dead.size()
+		if s["disciples"].size() != 4 - dead.size() or absf(s["cp_outstanding"] - 10.0 * s["disciples"].size()) > 0.001:
+			bad_books = true
+		for d in res["hurt"]:
+			if d["injured"] < 2 or d["injured"] > 6 or d not in s["disciples"]:
+				bad_wounds = true
+		var calm: float = s["disciples"].map(func(d): return d["sat"]).min()
+		if absf(calm - (60.0 - C.EXPEDITION_DEATH_MOOD * dead.size())) > 0.001:
+			bad_mood = true
+		if dead.size() == 3:
+			wiped_out += 1
+			ghosts += res["finds"].size()
+	ok(died > 0 and not bad_books, "the dead leave the sect and take their points off the books (%d deaths)" % died)
+	ok(not bad_wounds, "the wounded come home and need two to six years")
+	ok(not bad_mood, "each death lowers the mood of the realm it came from")
+	ok(wiped_out > 0 and ghosts == 0, "a party that never comes back reports no find (%d lost whole)" % wiped_out)
+
+	# Nobody goes twice in a year, and a party that can't be filled costs nothing.
+	var s := _expedition_state(_people(5, 1), 1, rng)
+	for id in ["w2", "w3"]:
+		s["province"]["sites"][id] = s["province"]["sites"]["w"].duplicate()
+		s["province"]["sites"][id]["id"] = id
+	ok(Province.parties_available(s, "pneuma") == 1 and Province.parties_available(s, "lapis") == 0, "five Pneuma disciples make one party, and none led from Lapis Formation")
+	var res := Province.explore(s, ["w", "w2", "w3"], 0.0, "pneuma", "careful")
+	ok(res["spent"] == 150.0 and res["events"].filter(func(e): return e.begins_with("No party could be raised")).size() == 2, "expeditions stop when nobody fit is left, and only the one sent is paid for")
+	s = _expedition_state(_people(3, 1), 1, rng)
+	s["disciples"][0]["injured"] = 2
+	res = Province.explore(s, ["w"], 0.0, "pneuma", "careful")
+	ok(res["spent"] == 0.0 and res["dead"].size() + res["hurt"].size() == 0, "the wounded are not sent out")
+
+	# Campaigns: losses are reported, the books balance, and a seed still replays.
+	var a := _risky_campaign(3, 15, "novitiates", "bold")
+	var b := _risky_campaign(3, 15, "novitiates", "bold")
+	ok(a["dead"] > 0 and a["history"] == b["history"], "a campaign that loses people exploring replays identically (%d dead)" % a["dead"])
+	ok(a["worst_check"] < 0.01 and a["worst_cp"] < 1.0, "money and points balance every year of it (worst %.4f and %.4f)" % [a["worst_check"], a["worst_cp"]])
+	ok(a["unreported"] == 0, "every year's death count includes those lost exploring")
+	var quiet := _run(7, 10, func(p): p["explore_party"] = "lapis"; p["explore_orders"] = "bold")
+	ok(JSON.stringify(quiet["history"]) == JSON.stringify(_run(7, 10)["history"]), "the orders change nothing in a campaign that never explores")
+	var odd := Sim.sanitize({"budgets": {}, "stipend": [0, 0, 0, 0, 0], "dues": 0, "reward": 0, "borrow": 0, "repay": 0, "restock": 0, "recruits": 0, "noble_quota": 0, "promotion": "merit", "explore_party": "dragons"})
+	ok(odd["explore_party"] == "pneuma" and odd["explore_orders"] == "careful", "an unknown or missing party and orders fall back to the usual ones")
+
+
+func _risky_campaign(seed_value: int, years: int, party: String, orders: String) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	var out := {"dead": 0, "worst_check": 0.0, "worst_cp": 0.0, "unreported": 0}
+	for y in years:
+		var p := Sim.default_policy(s)
+		p["explore"] = Province.explorable(s)
+		p["explore_party"] = party
+		p["explore_orders"] = orders
+		var rep := Sim.advance_year(s, p)
+		var toll: int = rep["province"]["expedition_dead"]
+		out["dead"] += toll
+		out["worst_check"] = maxf(out["worst_check"], absf(rep["check"]))
+		var cp := 0.0
+		for d in s["disciples"]:
+			cp += d["cp"]
+		out["worst_cp"] = maxf(out["worst_cp"], absf(cp - s["cp_outstanding"]))
+		var by_realm := 0
+		for n in rep["deaths"]["by_realm"]:
+			by_realm += n
+		if by_realm != s["history"][-1]["deaths"] or rep["deaths"]["expeditions"] != toll:
+			out["unreported"] += 1
+		if s["game_over"] != "":
+			break
+	out["history"] = JSON.stringify(s["history"])
+	return out
 
 
 ## Play 20+ years, claiming the two cheapest border wilds each year the treasury allows.
@@ -425,6 +570,29 @@ func _check_planned_spending() -> void:
 	ok(main.policy["claims"].is_empty() and main.policy["explore"] == ["wild_0"] and not main.projection.text.contains("Territory"), "exploring a wild clears its claim")
 	main.claim_boxes["wild_0"].button_pressed = true
 	ok(main.policy["claims"] == ["wild_0"] and main.policy["explore"].is_empty() and not main.projection.text.contains("Exploration"), "claiming a wild clears its expedition")
+	main.queue_free()
+
+
+## The Province tab's two exploration choices reach the policy, move the odds shown, count in
+## planned spending, and stay as they were set when the year ends.
+func _check_expedition_orders_screen() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = Sim.new_game(1)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	var before: String = main.explore_odds["wild_1"].text
+	ok(main.explore_boxes["wild_5"].text == "Ravenford: deadly danger", "each wild shows its danger")
+	main.explore_boxes["wild_1"].button_pressed = true
+	main.inputs["explore_party"].select(2)
+	main.inputs["explore_party"].item_selected.emit(2)
+	main.inputs["explore_orders"].select(1)
+	main.inputs["explore_orders"].item_selected.emit(1)
+	ok(main.policy["explore_party"] == "lapis" and main.policy["explore_orders"] == "bold", "choosing who goes and their orders sets the policy")
+	ok(main.explore_odds["wild_1"].text != before, "the odds follow the choice")
+	ok(main.projection.text.contains("Exploration 250 stones"), "planned spending uses the chosen party's cost")
+	main.end_year()
+	ok(main.policy["explore_party"] == "lapis" and main.policy["explore_orders"] == "bold" and main.inputs["explore_party"].selected == 2, "the choice carries over to the next year")
 	main.queue_free()
 
 
