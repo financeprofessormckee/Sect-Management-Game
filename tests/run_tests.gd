@@ -36,6 +36,9 @@ func _init() -> void:
 	_check_exploration()
 	_check_rivals()
 	_check_province_orders()
+	_check_petition_demands()
+	_check_petition_years()
+	_check_petition_dismissed()
 	_check_older_states()
 	_check_layout_generator()
 
@@ -409,7 +412,112 @@ func _rival_campaign(seed_value: int, years: int) -> Dictionary:
 
 
 ## Planned spending on the Budget tab counts claims, and a wild is claimed or explored, not both.
+const Petition := preload("res://sim/petition.gd")
+
+
+## A sect that meets everything the Emperor asks.
+func _worthy(seed_value: int) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	s["year"] = 20
+	s["treasury"] = 20000.0
+	s["start_power"] = NewGame.sect_power(s) / (C.PETITION_POWER * 1.5)
+	for sid in Province.developable(s).filter(func(x): return s["province"]["sites"][x]["owner"] == "").slice(0, C.PETITION_HOLDINGS + 1):
+		Province.develop(s, [sid])
+	for hall in C.HALLS:
+		s["elders"][hall]["sat"] = 65.0
+	return s
+
+
+func _file(s: Dictionary) -> Dictionary:
+	var p := Sim.default_policy(s)
+	p["petition"] = true
+	return p
+
+
+func _check_petition_demands() -> void:
+	var s := Sim.new_game(1)
+	ok(not Petition.can_file(s), "a new sect cannot petition")
+	Sim.advance_year(s, _file(s))
+	ok(not Petition.under_review(s) and s["last_report"]["expenses"]["Petition at court"] == 0.0, "asking too early sends nothing and costs nothing")
+	s = _worthy(1)
+	ok(Petition.can_file(s), "a sect that meets every demand can petition")
+	var spoil := {
+		"debt": func(x): x["loans"].append({"lender": "x", "principal": 1.0, "rate": 0.08}),
+		"power": func(x): x["start_power"] *= 2.0,
+		"land": func(x): x["province"]["sites"]["seat"]["owner"] = "r1"; x["province"]["sites"][Province.developable(x).filter(func(y): return x["province"]["sites"][y]["owner"] == "sect")[0]]["owner"] = "r1"; x["province"]["sites"][Province.developable(x).filter(func(y): return x["province"]["sites"][y]["owner"] == "sect")[0]]["owner"] = "r1",
+		"council": func(x): for h in ["martial", "alchemy", "garden"]: x["elders"][h]["sat"] = C.PETITION_SAT - 1.0,
+	}
+	for id in spoil:
+		var bad := _worthy(1)
+		spoil[id].call(bad)
+		var missing := Petition.demands(bad).filter(func(d): return not d["met"]).map(func(d): return d["id"])
+		ok(missing == [id] and not Petition.can_file(bad), "failing on %s alone stops the petition" % id)
+	s["elders"]["martial"]["sat"] = 10.0
+	s["elders"]["outer"]["sat"] = 10.0
+	ok(Petition.can_file(s), "three elders of five are enough")
+
+
+func _check_petition_years() -> void:
+	var s := _worthy(2)
+	var paid := 0.0
+	var worst := 0.0
+	for y in C.PETITION_YEARS:
+		ok(not Petition.granted(s), "nothing is granted before inspection %d" % (y + 1))
+		s["treasury"] += 5000.0
+		for hall in C.HALLS:
+			s["elders"][hall]["sat"] = 65.0
+		var rep := Sim.advance_year(s, _file(s) if y == 0 else Sim.default_policy(s))
+		paid += rep["expenses"]["Petition at court"]
+		worst = maxf(worst, absf(rep["check"]))
+	ok(Petition.granted(s) and s["immediacy"] == 20 + C.PETITION_YEARS - 1, "after %d good years the Emperor grants it" % C.PETITION_YEARS)
+	ok(paid == C.PETITION_YEARS * C.PETITION_COST and worst < 0.01, "the court is paid each year and the ledger balances")
+	var words: String = s["last_report"]["ending"]
+	ok(words.contains("%d years ago" % s["immediacy"]) and words.contains("Elder Rupert") and not words.contains("%"), "the ending is told in the year it comes")
+	var rep := Sim.advance_year(s, _file(s))
+	ok(s["game_over"] == "" and rep["ending"] == "" and rep["expenses"]["Petition at court"] == 0.0, "the sect goes on afterwards, and it is told once")
+
+
+func _check_petition_dismissed() -> void:
+	var s := _worthy(3)
+	Sim.advance_year(s, _file(s))
+	ok(Petition.under_review(s) and s["petition"]["years"] == 1, "the first good year is counted")
+	s["loans"].append({"lender": "x", "principal": 500.0, "rate": 0.08})
+	var rep := Sim.advance_year(s, Sim.default_policy(s))
+	ok(not Petition.under_review(s) and rep["events"].any(func(e): return e.contains("dismissed") and e.contains("debts")), "a debt under inspection gets the petition dismissed, with the reason")
+	ok(Petition.next_year(s) == s["year"] + C.PETITION_WAIT, "another has to wait")
+	var again := Petition.next_year(s)
+	s = _worthy(3)
+	s["petition"] = {"again": again}
+	s["year"] = again - 1
+	ok(not Petition.can_file(s), "even if every demand is met")
+	s["year"] = again
+	ok(Petition.can_file(s), "and can be sent once the wait is over")
+
+
+func _check_petition_screen() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = Sim.new_game(1)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	ok(main.petition_check.disabled and main.petition_text.text.contains("Not yet:  Land"), "the screen says what is missing")
+	main.state = _worthy(2)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	main.petition_check.button_pressed = true
+	ok(main.policy["petition"], "ticking the box sends the petition")
+	main.end_year()
+	ok(not main.petition_check.visible and main.petition_text.text.contains("1 of %d years" % C.PETITION_YEARS), "the screen follows the inspection")
+	main.state["petition"]["years"] = C.PETITION_YEARS - 1
+	for hall in C.HALLS:
+		main.state["elders"][hall]["sat"] = 65.0
+	main.end_year()
+	ok(main.report_text().begins_with("[b]Imperial immediacy"), "the report opens with the ending")
+	main.queue_free()
+
+
 func _check_planned_spending() -> void:
+	_check_petition_screen()
 	var main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	main.state = Sim.new_game(1)

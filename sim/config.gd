@@ -89,6 +89,15 @@ const LOAN_RATE := 0.08
 const EMERGENCY_RATE := 0.15
 const DISCOUNT_RATE := 0.05  # for valuing very long pensions on the balance sheet
 
+## The petition for imperial immediacy, which ends the game's story.
+const PETITION_HOLDINGS := 5     # developed holdings the Emperor asks for, counting the abbey
+const PETITION_POWER := 1.75     # sect power, as a multiple of where the game began
+const PETITION_VOTES := 3        # elders who must consent
+const PETITION_SAT := 50.0       # satisfaction at which an elder does
+const PETITION_YEARS := 3        # years in a row everything must hold
+const PETITION_COST := 600.0     # stones a year at court while it does
+const PETITION_WAIT := 4         # full years before another try after a dismissal
+
 ## Elder behaviour.
 const SAT_BASE := 55.0       # where an elder settles if you neither please nor cross them
 const SAT_REACTION := 2.5    # how far one year's reaction moves that resting point
