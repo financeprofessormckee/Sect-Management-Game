@@ -4,6 +4,8 @@ extends SceneTree
 ## Prints one PASS or FAIL line per check and a total; exits 1 on any failure.
 
 const Sim := preload("res://sim/simulation.gd")
+const Cult := preload("res://sim/cultivation.gd")
+const Demon := preload("res://sim/demon.gd")
 const C := preload("res://sim/config.gd")
 const Province := preload("res://sim/province.gd")
 const NewGame := preload("res://sim/new_game.gd")
@@ -32,6 +34,10 @@ func _init() -> void:
 	_check_ledger_and_invariants()
 	_check_currencies()
 	_check_soft_resistance()
+	_check_demon_rules()
+	_check_demon_years()
+	_check_demon_questions()
+	_check_demon_campaign()
 	_check_province()
 	_check_exploration()
 	_check_rivals()
@@ -48,6 +54,7 @@ func _process(_delta: float) -> bool:
 		_check_planned_spending()
 		_add_map_spy()
 		return false
+	_check_demon_screen()
 	_check_map_drawing()
 	print("TOTAL: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -130,6 +137,160 @@ func _check_soft_resistance() -> void:
 
 ## The province (large build, milestone 1): territory claims, the mission-cap lift, and
 ## that the ledger still ties out with development active.
+func _check_demon_rules() -> void:
+	var s := Sim.new_game(1)
+	var p := Sim.default_policy(s)
+	var d: Dictionary = s["disciples"][0]
+	d["realm"] = 0
+	d["stage"] = 3
+	d["years_at_peak"] = C.MIN_PEAK_YEARS[0] + C.DEMON_WAIT + 1
+	d["sat"] = 60.0
+	ok(not Demon.is_neglected(d, p), "a stuck disciple on a fair stipend is not neglected")
+	p["stipend"][0] = 1.0
+	ok(Demon.is_neglected(d, p), "a stuck disciple on thin pay is neglected")
+	p["stipend"][0] = 4.0
+	d["sat"] = C.DEMON_UNHAPPY - 1.0
+	ok(Demon.is_neglected(d, p), "a stuck and unhappy disciple is neglected")
+	d["years_at_peak"] = 1
+	ok(not Demon.is_neglected(d, p), "a disciple who is not stuck is not neglected")
+	# Only long neglect turns anyone, at the chance in the config.
+	var turned := 0
+	var early := 0
+	for i in 200:
+		s = _all_stuck(i, C.DEMON_NEGLECT_YEARS - 2)
+		p["stipend"] = [0.0, 0.0, 0.0, 0.0, 0.0]
+		Demon.year(s, p)
+		early += _demons(s).size()
+		s["disciples"] = s["disciples"].slice(0, 50)
+		Demon.year(s, p)
+		turned += _demons(s).size()
+	var ready := 0
+	for i in 20:
+		for x in _demons(_turned(i, p)):
+			ready += 1 if Cult.eligible(x) else 0
+	ok(ready == 0, "a demon makes no ordinary breakthroughs")
+	var want := 200.0 * 50.0 * C.DEMON_TURN
+	ok(early == 0 and absf(turned - want) < 4.0 * sqrt(want), "after %d years of neglect disciples turn at the stated chance (%d, about %d expected)" % [C.DEMON_NEGLECT_YEARS, turned, want])
+
+
+func _check_demon_years() -> void:
+	var s := Sim.new_game(2)
+	var p := Sim.default_policy(s)
+	var d: Dictionary = s["disciples"].filter(func(x): return x["realm"] == 0)[0]
+	d["demon"] = 0
+	d["cooldown"] = 99
+	var id: int = d["id"]
+	var n: int = s["disciples"].size()
+	var realms := []
+	var eaten := 0
+	var seen := 0
+	var cp_ok := true
+	for y in C.DEMON_YEARS:
+		var out := Demon.year(s, p)
+		eaten += out["disciples"]
+		realms.append(d["realm"])
+		seen += 1 if id in s["sightings"][-1]["ids"] else 0
+		cp_ok = cp_ok and absf(s["cp_outstanding"] - _points(s)) < 0.01 and out["villagers"] > 0
+		s["year"] += 1
+	ok(realms[1] == 1 and realms[3] == 2 and realms[-1] == C.DEMON_PLATEAU, "a demon rises fast and then stops growing")
+	ok(eaten == C.DEMON_YEARS - C.DEMON_BOLD + 1 and s["disciples"].size() == n - eaten and cp_ok, "it takes a disciple a year once bold, and their points leave the books")
+	ok(seen > 0 and Demon.suspects(s)[0]["d"]["id"] == id, "over the years the culprit is the one seen most often")
+	var out := Demon.year(s, p)
+	ok(out["fled"] == 1 and out["disciples"] == C.DEMON_BREAKOUT and _demons(s).is_empty(), "left alone too long, it breaks out and is gone")
+
+
+func _check_demon_questions() -> void:
+	var s := Sim.new_game(3)
+	s["disciples"][5]["demon"] = 3
+	var guilty: int = s["disciples"][5]["id"]
+	var innocent: int = s["disciples"][6]["id"]
+	var mood: float = s["disciples"][7]["sat"]
+	s["sightings"] = [{"year": 0, "ids": [guilty, innocent]}]
+	var out := Demon.question(s, [innocent, innocent, 999999])
+	ok(out["asked"] == 1 and out["found"] == 0 and out["spent"] == C.DEMON_ASK_COST, "each living disciple is questioned and paid for once")
+	ok(s["disciples"][6]["sat"] == mood - C.DEMON_ASK_INSULT and s["disciples"][7]["sat"] == mood - C.DEMON_ASK_DREAD, "an innocent resents it and the others take fright")
+	ok(Demon.suspects(s).map(func(x): return x["d"]["id"]) == [guilty], "an innocent is cleared from the list")
+	out = Demon.question(s, [guilty])
+	ok(out["found"] == 1 and _demons(s).is_empty() and absf(s["cp_outstanding"] - _points(s)) < 0.01, "questioning the culprit ends it")
+	ok(s["disciples"].filter(func(x): return x["injured"] > 0).size() > 0, "and the fight hurts someone")
+	out = Demon.question(s, s["disciples"].slice(0, 9).map(func(x): return x["id"]))
+	ok(out["asked"] == C.DEMON_ASK_MAX, "no more than %d are questioned in a year" % C.DEMON_ASK_MAX)
+
+
+func _check_demon_campaign() -> void:
+	var worst := 0.0
+	var unpaid := 0.0
+	var found := 0
+	var thin := 0
+	var fair := 0
+	for seed_value in 4:
+		for pay in [0.5, 1.0]:
+			var s := Sim.new_game(seed_value + 1)
+			for d in s["disciples"]:
+				if d.has("neglect"):
+					d.erase("neglect")
+			for y in 25:
+				var p := Sim.default_policy(s)
+				for r in C.REALMS.size():
+					p["stipend"][r] = C.RATION[r] * pay
+				p["question"] = Demon.suspects(s).slice(0, 3).map(func(x): return x["d"]["id"])
+				var rep := Sim.advance_year(s, p)
+				worst = maxf(worst, absf(rep.get("check", 1.0)))
+				unpaid += absf(rep["expenses"]["Inquiries"] - rep["inquiry"]["asked"] * C.DEMON_ASK_COST)
+				found += rep["inquiry"]["found"]
+				if pay < 1.0:
+					thin += rep["at_risk"]
+				else:
+					fair += rep["at_risk"]
+	ok(worst < 0.01 and unpaid < 0.01 and found > 0, "inquiries are paid for and the ledger balances through whole campaigns")
+	ok(thin > 5 * fair, "half pay leaves far more disciples at risk than full pay (%d to %d)" % [thin, fair])
+
+
+## A sect of stuck disciples, run until someone turns.
+func _turned(seed_value: int, p: Dictionary) -> Dictionary:
+	var s := _all_stuck(seed_value, 99)
+	while _demons(s).is_empty():
+		Demon.year(s, p)
+	return s
+
+
+func _all_stuck(seed_value: int, neglect: int) -> Dictionary:
+	var s := Sim.new_game(seed_value)
+	for d in s["disciples"]:
+		d["stage"] = 3
+		d["years_at_peak"] = 99
+		d["neglect"] = neglect
+	return s
+
+
+func _demons(s: Dictionary) -> Array:
+	return s["disciples"].filter(func(d): return d.has("demon"))
+
+
+func _points(s: Dictionary) -> float:
+	return s["disciples"].reduce(func(t, d): return t + d["cp"], 0.0)
+
+
+func _check_demon_screen() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = Sim.new_game(1)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	ok(main.question_boxes.is_empty(), "nobody is listed before anyone goes missing")
+	var ids: Array = main.state["disciples"].slice(0, 5).map(func(d): return d["id"])
+	main.state["disciples"][0]["demon"] = 1
+	main.state["sightings"] = [{"year": 1, "ids": ids}]
+	main._refresh()
+	for id in ids:
+		main.question_boxes[id].button_pressed = true
+	ok(main.policy["question"] == ids.slice(0, C.DEMON_ASK_MAX) and not main.question_boxes[ids[4]].button_pressed, "the screen takes no more names than can be questioned")
+	ok(main.projection.text.contains("Inquiries %d stones" % int(C.DEMON_ASK_MAX * C.DEMON_ASK_COST)), "planned spending includes the inquiries")
+	main.end_year()
+	ok(main.state["last_report"]["inquiry"]["found"] == 1 and main.policy["question"].is_empty(), "ending the year questions them, and the next year starts with nobody named")
+	main.queue_free()
+
+
 func _check_province() -> void:
 	# A claim transfers an unowned border wild to the sect and turns it into a holding.
 	var s0 := Sim.new_game(2)

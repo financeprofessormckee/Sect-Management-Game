@@ -100,6 +100,27 @@ const AUDIT_SAT_COST := 8.0
 const GRUDGE_DECAY := 0.05
 const NO_CONFIDENCE_SAT := 25.0
 
+## Demonic cultivators: who may turn, how they grow, and how they are found.
+const DEMON_WAIT := 2            # years stuck at the peak beyond those a breakthrough needs
+const DEMON_THIN_PAY := 0.7      # a stipend below this share of a full ration is neglect
+const DEMON_UNHAPPY := 45.0      # so is satisfaction below this
+const DEMON_NEGLECT_YEARS := 3   # years of neglect before anyone might turn
+const DEMON_TURN := 0.006        # yearly chance for each of them
+const DEMON_MAX := 2             # demons hidden in the sect at once
+const DEMON_RISE := 2            # years a demon takes to rise one realm
+const DEMON_PLATEAU := 2         # the realm where its growth stops (Lapis Formation)
+const DEMON_BOLD := 2            # years before it takes disciples as well as villagers
+const DEMON_YEARS := 9           # years it stays hidden before it breaks out and flees
+const DEMON_BREAKOUT := 4        # disciples it kills on the way out
+const DEMON_SEEN := 0.7          # chance the culprit is among those seen near the missing
+const DEMON_WITNESSED := 6       # names noted each year for each demon
+const DEMON_FEAR := 3.0          # satisfaction everyone loses for each missing disciple
+const DEMON_RELIEF := 3.0        # and gains when a demon is found
+const DEMON_ASK_MAX := 3         # disciples questioned in one year
+const DEMON_ASK_COST := 60.0     # stones for each
+const DEMON_ASK_INSULT := 20.0   # satisfaction an innocent loses
+const DEMON_ASK_DREAD := 1.5     # and everyone else loses with them
+
 ## Disciple behaviour.
 const DISCIPLE_SAT_TARGET := 60.0
 const DISCIPLE_SAT_DRIFT := 0.25

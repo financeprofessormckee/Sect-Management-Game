@@ -41,6 +41,14 @@ static func summary(state: Dictionary, rep: Dictionary) -> Array:
 		lines.append("%d disciples came to the Treasure Pavilion with points and left without a pill." % rep["pavilion"]["unmet"])
 	if rep["cp"]["unpaid"] > 0:
 		lines.append("Dues went unpaid %d times this year." % rep["cp"]["unpaid"])
+	var missing: Dictionary = rep["missing"]
+	if missing["villagers"] > 0:
+		var taken := "%d people from our villages went missing this year" % missing["villagers"]
+		if missing["disciples"] > 0:
+			taken += ", and %d of our own" % missing["disciples"]
+		lines.append("%s. I have the names of those seen nearby; they are on the Budget tab." % taken)
+	if rep["at_risk"] >= 5:
+		lines.append("%d disciples have waited years at their peak on thin pay or in low spirits. Nobody asks them how they are." % rep["at_risk"])
 	# The slant: Outer Affairs always has a view on its own budget and on favour.
 	var pol: Dictionary = rep["policy"]
 	var own_ratio: float = pol["budgets"]["outer"] / maxf(1.0, state["requests"]["outer"])
@@ -85,6 +93,8 @@ static func history_row(rep: Dictionary) -> Dictionary:
 		"pills_sold": rep["pavilion"].get("sold", 0),
 		"unpaid_dues": rep["cp"]["unpaid"],
 		"absorbed": rep["stones_absorbed"],
+		"missing": rep["missing"]["villagers"] + rep["missing"]["disciples"],
+		"demons_found": rep["inquiry"]["found"],
 		"formation": rep["formation"],
 		"power": rep["power"],
 		"owned": rep.get("province", {}).get("owned", []).size(),
