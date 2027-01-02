@@ -5,6 +5,7 @@ extends SceneTree
 
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
+const Tourney := preload("res://sim/tourney.gd")
 const Province := preload("res://sim/province.gd")
 const NewGame := preload("res://sim/new_game.gd")
 
@@ -31,6 +32,9 @@ func _init() -> void:
 	_check_determinism()
 	_check_ledger_and_invariants()
 	_check_currencies()
+	_check_tourney_rules()
+	_check_tourney_results()
+	_check_tourney_campaign()
 	_check_soft_resistance()
 	_check_province()
 	_check_exploration()
@@ -49,6 +53,7 @@ func _process(_delta: float) -> bool:
 		_add_map_spy()
 		return false
 	_check_map_drawing()
+	_check_tourney_screen()
 	print("TOTAL: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 	return true
@@ -111,6 +116,133 @@ func _check_currencies() -> void:
 	var printer := _run(5, 10, func(p): p["reward"] = 40.0; p["dues"] = 0.0)
 	var tight := _run(5, 10, func(p): p["reward"] = 6.0; p["dues"] = 4.0)
 	ok(printer["black_market_rate"] > tight["black_market_rate"], "overissuing points raises the black-market rate (%.1f vs %.1f)" % [printer["black_market_rate"], tight["black_market_rate"]])
+
+
+func _fighter(id: int, talent: float, house := "", injured := 0) -> Dictionary:
+	return {"id": id, "name": "Fighter %d" % id, "realm": 0, "stage": 0, "talent": talent, "house": house, "injured": injured, "sat": 50.0}
+
+
+## A sect with only Novitiates, every elder at satisfaction 50, in a tournament year.
+func _tourney_state(people: Array) -> Dictionary:
+	var s := Sim.new_game(1)
+	s["year"] = 4
+	s["disciples"] = people
+	for h in C.HALLS:
+		s["elders"][h]["sat"] = 50.0
+	return s
+
+
+## Who stands, what training is worth and how bouts are decided, against values worked by hand.
+func _check_tourney_rules() -> void:
+	ok(Tourney.is_year(4) and not Tourney.is_year(5) and Tourney.next_year(1) == 4 and Tourney.next_year(4) == 4 and Tourney.next_year(5) == 8, "the tournament is held in years 4, 8, 12 and so on")
+	# 1.2^4 = 2.0736, and 2.0736 / 3.0736 = 0.6747.
+	ok(Tourney.bout_chance(1.0, 1.0) == 0.5 and absf(Tourney.bout_chance(1.2, 1.0) - 0.6747) < 0.0001, "a fifth more strength wins two bouts in three")
+	# At satisfaction 50 the Martial elder puts 0.775 of the stones to use, so 400 stones are
+	# worth 1 + 0.4 x (1 - e^-0.775) = 1.2157.
+	var s := _tourney_state([_fighter(1, 1.0), _fighter(2, 1.6), _fighter(3, 1.3, "House Aster"), _fighter(4, 2.0, "", 1)])
+	ok(Tourney.training(s, 0.0) == 1.0 and absf(Tourney.training(s, 400.0) - 1.2157) < 0.0001, "training matches a case worked by hand (%.4f)" % Tourney.training(s, 400.0))
+	ok(Tourney.champion(s, 0, "ablest")["id"] == 2, "the ablest who is fit stands for the sect")
+	ok(Tourney.champion(s, 0, "noble")["id"] == 3, "a noble scion goes first when the well-born are preferred")
+	s["disciples"].remove_at(2)
+	ok(Tourney.champion(s, 0, "noble")["id"] == 2 and Tourney.champion(s, 1, "noble").is_empty(), "without a noble the ablest stands, and an empty realm sends nobody")
+
+	# With two in the ring, the ring is one bout.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30
+	var n := 4000
+	var took := 0
+	for i in n:
+		took += 1 if Tourney._ring([1.2, 1.0], rng)["winner"] == 0 else 0
+	ok(absf(float(took) / n - 0.6747) < 0.03, "4,000 bouts come out as the chance says (%.3f of 0.675)" % (float(took) / n))
+	ok(Tourney._ring([100.0, 1.0, 1.0, 1.0], rng) == {"winner": 0, "beat": [1, 2, 3]}, "a champion far above the rest beats everyone")
+
+
+## Prizes, renown, injuries and grudges.
+func _check_tourney_results() -> void:
+	var s := _tourney_state([_fighter(1, 2.0), _fighter(2, 1.0)])
+	var before: int = s["rng"].state
+	var odds := Tourney.odds(s, "ablest", 200.0)
+	ok(s["rng"].state == before, "looking at the chances leaves the campaign generator alone")
+	ok(odds[0]["chance"] > 0.0 and odds[1]["name"] == "" and odds[1]["chance"] == 0.0, "a ring nobody can enter has no chance")
+	var n := 2000
+	var took := 0
+	var hurt := 0
+	var bad_books := 0
+	for i in n:
+		s["disciples"][0]["injured"] = 0
+		s["renown"] = 0.0
+		for h in C.HALLS:
+			s["elders"][h]["sat"] = 50.0
+		var res := Tourney.hold(s, "ablest", 200.0)
+		took += res["rings"]
+		hurt += 1 if s["disciples"][0]["injured"] > 0 else 0
+		var won: bool = res["rings"] == 1
+		if res["spent"] != 200.0 or res["prize"] != (60.0 if won else 0.0) or s["renown"] != (1.0 if won else 0.0) or s["elders"]["martial"]["sat"] != (54.0 if won else 47.0):
+			bad_books += 1
+	ok(absf(float(took) / n - odds[0]["chance"]) < 0.08, "2,000 tournaments come out as the screen says (%.3f of %.3f)" % [float(took) / n, odds[0]["chance"]])
+	ok(bad_books == 0, "a ring brings its prize, its renown and a pleased Martial elder; no ring brings none of them")
+	ok(hurt > 0 and hurt < n and s["disciples"].size() == 2, "champions can be injured and never die (%d of %d)" % [hurt, n])
+	var rivals: Dictionary = s["province"]["rivals"]
+	var renown := 0.0
+	for id in rivals:
+		renown += rivals[id]["prestige"]
+	ok(renown == float(n - took) + 6.0 * n, "a rival that takes a ring gains the renown for it")
+
+	s = _tourney_state([_fighter(1, 0.5), _fighter(2, 0.5, "House Aster")])
+	Tourney.hold(s, "noble", 0.0)
+	ok(s["elders"]["garden"]["sat"] == 53.0 and s["elders"]["outer"]["sat"] == 47.0 and s["elders"]["alchemy"]["sat"] == 50.0, "sending the well-born pleases the noble faction and slights merit")
+	s["year"] = 5
+	s["renown"] = 10.0
+	before = s["rng"].state
+	var quiet := Tourney.hold(s, "ablest", 500.0)
+	ok(quiet["spent"] == 0.0 and s["rng"].state == before and absf(s["renown"] - 9.2) < 0.0001, "in other years nothing is spent or drawn, and renown fades")
+	ok(absf(Tourney.recruit_bonus(s) - 0.138) < 0.0001 and Tourney.recruit_bonus({"renown": 100.0}) == 0.15 and Tourney.recruit_bonus({}) == 0.0, "renown draws better recruits, up to a limit")
+
+
+func _check_tourney_campaign() -> void:
+	var runs := []
+	var worst := 0.0
+	var wrong_year := 0
+	for i in 2:
+		var s := Sim.new_game(4)
+		for y in 17:
+			var p := Sim.default_policy(s)
+			p["tourney_training"] = 300.0
+			var rep := Sim.advance_year(s, p)
+			worst = maxf(worst, absf(rep["check"]))
+			var spent: float = rep["expenses"].get("Tournament training", 0.0)
+			if spent != (300.0 if rep["year"] % 4 == 0 else 0.0) or rep["tourney"]["held"] != (rep["year"] % 4 == 0):
+				wrong_year += 1
+		runs.append(JSON.stringify(s["history"]))
+	ok(runs[0] == runs[1], "a campaign with tournaments replays identically")
+	ok(worst < 0.01 and wrong_year == 0, "training is booked only in tournament years and the ledger ties out (worst %.4f)" % worst)
+	var s := Sim.new_game(4)
+	s["year"] = 4
+	s.erase("renown")
+	var p := Sim.default_policy(s)
+	p.erase("tourney_training")
+	p.erase("tourney_pick")
+	var rep := Sim.advance_year(s, p)
+	ok(rep["tourney"]["held"] and rep["expenses"]["Tournament training"] == 0.0, "a state and policy from before tournaments still hold one")
+
+
+## The Budget tab names the champions in a tournament year and says when the next one is.
+func _check_tourney_screen() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = Sim.new_game(1)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	main.inputs["tourney_training"].value = 500
+	ok(main.tourney_note.text.contains("year 4") and not main.projection.text.contains("Tournament"), "a quiet year says when the next tournament is and plans no spending")
+	for y in 3:
+		main.end_year()
+	var champion: String = Tourney.champion(main.state, 2, "ablest")["name"]
+	ok(main.policy["tourney_training"] == 500.0 and main.projection.text.contains("Tournament 500 stones") and main.tourney_note.text.contains(champion), "a tournament year keeps the setting, plans the spending and names the champions")
+	main.inputs["tourney_pick"].select(1)
+	main.inputs["tourney_pick"].item_selected.emit(1)
+	ok(main.policy["tourney_pick"] == "noble" and main.tourney_note.text.contains(Tourney.champion(main.state, 2, "noble")["name"]), "choosing who may stand changes the champions shown")
+	main.queue_free()
 
 
 func _check_soft_resistance() -> void:

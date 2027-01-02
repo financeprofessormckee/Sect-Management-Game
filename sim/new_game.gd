@@ -138,6 +138,8 @@ static func default_policy(state: Dictionary) -> Dictionary:
 		"dues": 3.0,
 		"reward": 6.0,
 		"recruits": 15,
+		"tourney_training": 0.0,
+		"tourney_pick": "ablest",
 		"noble_quota": 0.3,
 		"promotion": "merit",
 		"sponsor": [6, 2, 1, 0],

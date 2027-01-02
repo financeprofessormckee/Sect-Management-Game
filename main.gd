@@ -7,6 +7,7 @@ const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
+const Tourney := preload("res://sim/tourney.gd")
 const Province := preload("res://sim/province.gd")
 
 var state: Dictionary
@@ -22,6 +23,7 @@ var budget_box: VBoxContainer
 var projection: Label
 var inputs := {}
 var stipend_costs: Array[Label] = []
+var tourney_note: Label
 var map_view
 var owned_tree: Tree
 var frontier_box: VBoxContainer
@@ -137,6 +139,19 @@ func _build_budget() -> void:
 	for r in 4:
 		people.add_child(_label("Sponsored attempts into %s (%d stones each)" % [C.REALMS[r + 1], C.SPONSOR_COST[r]]))
 		people.add_child(_spin("sponsor_%d" % r, 0, 50, 1))
+
+	var tourney := _grid("The Margrave's Tournament, every %d years" % C.TOURNEY_EVERY, 2)
+	tourney.add_child(_label("Stones to train our three champions"))
+	tourney.add_child(_spin("tourney_training", 0, 2000, 50))
+	tourney.add_child(_label("Who may stand for the sect"))
+	var pick := OptionButton.new()
+	pick.add_item("the ablest of each realm")
+	pick.add_item("noble scions, if there are any")
+	pick.item_selected.connect(func(_i): _read_inputs())
+	inputs["tourney_pick"] = pick
+	tourney.add_child(pick)
+	tourney_note = _label("")
+	budget_box.add_child(tourney_note)
 
 	var money := _grid("Audits and debt", 2)
 	for hall in C.HALLS:
@@ -295,6 +310,9 @@ func _refresh_province() -> void:
 	for rid in prov["rivals"]:
 		rids.append(rid)
 	rids.sort()
+	var us := rivals_tree.create_item(rroot)
+	us.set_text(0, "%s (you)" % Names.SECT_NAME)
+	us.set_text(3, "%0.1f" % state.get("renown", 0.0))
 	for rid in rids:
 		var r: Dictionary = prov["rivals"][rid]
 		var it := rivals_tree.create_item(rroot)
@@ -385,6 +403,8 @@ func _write_inputs() -> void:
 		inputs["sponsor_%d" % r].set_value_no_signal(policy["sponsor"][r])
 	for k in ["reward", "dues", "restock", "recruits", "borrow", "repay"]:
 		inputs[k].set_value_no_signal(policy[k])
+	inputs["tourney_training"].set_value_no_signal(policy["tourney_training"])
+	inputs["tourney_pick"].select(1 if policy["tourney_pick"] == "noble" else 0)
 	inputs["noble_quota"].set_value_no_signal(policy["noble_quota"] * 100.0)
 	inputs["promotion"].select(1 if policy["promotion"] == "favor" else 0)
 	_update_projection()
@@ -401,6 +421,8 @@ func _read_inputs() -> void:
 	for k in ["reward", "dues", "restock", "borrow", "repay"]:
 		policy[k] = inputs[k].value
 	policy["recruits"] = int(inputs["recruits"].value)
+	policy["tourney_training"] = inputs["tourney_training"].value
+	policy["tourney_pick"] = "noble" if inputs["tourney_pick"].selected == 1 else "ablest"
 	policy["noble_quota"] = inputs["noble_quota"].value / 100.0
 	policy["promotion"] = "favor" if inputs["promotion"].selected == 1 else "merit"
 	policy["audits"] = C.HALLS.filter(func(h): return inputs["audit_" + h].button_pressed)
@@ -424,6 +446,10 @@ func _update_projection() -> void:
 	var last: Dictionary = state["last_report"]
 	var income: float = last.get("totals", {}).get("income", 0.0)
 	var t := "Planned: halls %d, stipends %d, restock %d, recruits %d stones." % [spend, stipends, policy["restock"], policy["recruits"] * C.RECRUIT_COST]
+	var now := Tourney.is_year(state["year"])
+	if now and policy["tourney_training"] > 0.0:
+		t += "  Tournament %d stones." % int(policy["tourney_training"])
+	tourney_note.text = _tourney_text() if now else "The next is in year %d. Nothing set here is spent before then." % Tourney.next_year(state["year"])
 	var claim_cost := 0.0
 	for sid in policy["claims"]:
 		claim_cost += Province.dev_cost(state["province"]["sites"][sid])
@@ -437,12 +463,23 @@ func _update_projection() -> void:
 	projection.text = t
 
 
+## This year's champions and their chances against the five rivals.
+func _tourney_text() -> String:
+	var t := "It is held this year. Our champions, and their chance to take the ring from five rivals:"
+	for o in Tourney.odds(state, policy["tourney_pick"], policy["tourney_training"]):
+		t += "\n      %s, %d stones: " % [C.REALMS[o["realm"]], C.TOURNEY_PRIZE[o["realm"]]]
+		t += "%s, %d%%" % [o["name"], roundi(o["chance"] * 100.0)] if o["name"] != "" else "nobody is fit to stand"
+	return t
+
+
 func end_year() -> void:
 	if state["game_over"] != "":
 		return
 	_read_inputs()
 	Sim.advance_year(state, policy)
 	var next := Sim.default_policy(state)
+	for k in ["tourney_training", "tourney_pick"]:
+		next[k] = policy[k]
 	# Keep the player's own settings; refresh the budget lines to this year's requests only
 	# where the player had simply granted what was asked.
 	for hall in C.HALLS:

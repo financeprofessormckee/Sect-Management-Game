@@ -37,6 +37,10 @@ static func summary(state: Dictionary, rep: Dictionary) -> Array:
 	var ratio: float = rep["black_market_rate"] / C.OFFICIAL_RATE
 	if ratio > 1.3:
 		lines.append("Contribution points trade at %d to the stone behind the Pavilion, against our official %d. The disciples know what that means." % [roundi(rep["black_market_rate"]), roundi(C.OFFICIAL_RATE)])
+	var tourney: Dictionary = rep.get("tourney", {})
+	if tourney.get("held", false):
+		var rings: int = tourney["rings"]
+		lines.append("At the Margrave's Tournament we took %s." % ["no ring at all", "one ring of three", "two rings of three", "all three rings"][rings])
 	if rep["pavilion"].get("unmet", 0) > 0:
 		lines.append("%d disciples came to the Treasure Pavilion with points and left without a pill." % rep["pavilion"]["unmet"])
 	if rep["cp"]["unpaid"] > 0:
@@ -87,6 +91,8 @@ static func history_row(rep: Dictionary) -> Dictionary:
 		"absorbed": rep["stones_absorbed"],
 		"formation": rep["formation"],
 		"power": rep["power"],
+		"renown": rep.get("renown", 0.0),
+		"rings": rep.get("tourney", {}).get("rings", 0),
 		"owned": rep.get("province", {}).get("owned", []).size(),
 		"rent": rep.get("province", {}).get("rent", 0),
 		"mission_mult": rep.get("province", {}).get("mission_mult", 1.0),

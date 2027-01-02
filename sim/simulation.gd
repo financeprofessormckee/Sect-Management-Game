@@ -7,6 +7,7 @@ const C := preload("res://sim/config.gd")
 const NewGame := preload("res://sim/new_game.gd")
 const Cult := preload("res://sim/cultivation.gd")
 const Econ := preload("res://sim/economy.gd")
+const Tourney := preload("res://sim/tourney.gd")
 const Province := preload("res://sim/province.gd")
 const Elders := preload("res://sim/elders.gd")
 const Report := preload("res://sim/report.gd")
@@ -33,6 +34,9 @@ static func sanitize(policy: Dictionary) -> Dictionary:
 		p[k] = maxf(0.0, float(p[k]))
 	p["recruits"] = clampi(int(p["recruits"]), 0, 200)
 	p["noble_quota"] = clampf(float(p["noble_quota"]), 0.0, 1.0)
+	p["tourney_training"] = maxf(0.0, float(p.get("tourney_training", 0.0)))
+	if p.get("tourney_pick") != "noble":
+		p["tourney_pick"] = "ablest"
 	if p["promotion"] != "favor":
 		p["promotion"] = "merit"
 	return p
@@ -72,6 +76,11 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 	var exped := Province.explore(state, policy.get("explore", []), dev["spent"])
 	for e in exped["events"]:
 		events.append(e)
+	var tourney := Tourney.hold(state, policy["tourney_pick"], policy["tourney_training"])
+	events.append_array(tourney["events"])
+	if tourney["held"]:
+		halls["income"]["Tournament prizes"] = tourney["prize"]
+		ledger_out["Tournament training"] = tourney["spent"]
 	var prov_end := Province.territory(state)
 	var gross := 0.0
 	for k in halls["income"]:
@@ -109,7 +118,7 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		match q:
 			0:
 				state["treasury"] -= ledger_out["Recruitment"] + ledger_out["Treasure Pavilion restock"]
-				Cult.recruit(state, policy["recruits"], policy["noble_quota"], halls["recruit_talent"], rng)
+				Cult.recruit(state, policy["recruits"], policy["noble_quota"], halls["recruit_talent"] + Tourney.recruit_bonus(state), rng)
 			1:
 				sales = Econ.pavilion_sales(state, rng)
 			3:
@@ -175,6 +184,8 @@ static func advance_year(state: Dictionary, raw_policy: Dictionary) -> Dictionar
 		"power": NewGame.sect_power(state),
 		"formation": state["formation"],
 		"halls": {"effective": halls["effective"], "skim": halls["skim"], "compliance": halls["compliance"], "herb_factor": halls["herb_factor"]},
+		"tourney": {"held": tourney["held"], "rings": tourney["rings"]},
+		"renown": state["renown"],
 		"elder_notes": elder_notes,
 		"elders": _elder_rows(state),
 		"requests": state["requests"],
