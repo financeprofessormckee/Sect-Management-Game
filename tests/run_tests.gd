@@ -6,6 +6,8 @@ extends SceneTree
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Province := preload("res://sim/province.gd")
+const Advice := preload("res://sim/advice.gd")
+const Elders := preload("res://sim/elders.gd")
 const NewGame := preload("res://sim/new_game.gd")
 
 var passed := 0
@@ -37,6 +39,8 @@ func _init() -> void:
 	_check_rivals()
 	_check_province_orders()
 	_check_older_states()
+	_check_advice()
+	_check_advice_occasions()
 	_check_layout_generator()
 
 
@@ -447,7 +451,97 @@ func _check_map_drawing() -> void:
 	ok(closed, "diamond outlines are closed on all four sides")
 
 
+func _check_advice() -> void:
+	# Advice is talk: a campaign that heard all of it and one that heard none are the same.
+	var a := Sim.new_game(4)
+	var b := Sim.new_game(4)
+	var said := []
+	var speakers := {}
+	var bad := ""
+	var tabs := ["Yearly report", "Budget", "Roster", "Province"]
+	for y in 12:
+		var n := Advice.next(a)
+		while not n.is_empty():
+			said.append([a["year"], n["id"]])
+			speakers[n["speaker"]] = true
+			if n["tab"] not in tabs or n["text"].length() < 80 or n["text"].length() > 420 or n["text"].contains("%d") or n["text"].contains("%s"):
+				bad += n["id"] + " "
+			for i in n["text"].length():
+				if n["text"].unicode_at(i) > 126:
+					bad += n["id"] + " "
+			Advice.hear(a, n["id"])
+			n = Advice.next(a)
+		Sim.advance_year(a, Sim.default_policy(a))
+		Sim.advance_year(b, Sim.default_policy(b))
+	ok(a["rng"].state == b["rng"].state and JSON.stringify(a["history"]) == JSON.stringify(b["history"]), "advice leaves the campaign alone")
+	ok(speakers.size() == 5 and bad == "", "all five elders have their say, in plain and complete sentences" + bad)
+	var first := said.filter(func(x): return x[0] == 1).map(func(x): return x[1])
+	ok(first == ["welcome", "sponsor", "begin"], "the first year teaches three things and no more")
+	var ids := said.map(func(x): return x[1])
+	ok(ids.all(func(i): return ids.count(i) == 1), "nothing is said twice")
+
+
+func _check_advice_occasions() -> void:
+	var s := Sim.new_game(5)
+	for l in Advice.LESSONS:
+		if l.has("year"):
+			Advice.hear(s, l["id"])
+	ok(Advice.next(s).is_empty(), "with nothing wrong the elders are quiet")
+	s["elders"]["garden"]["sat"] = 30.0
+	s["elders"]["forging"]["sat"] = 20.0
+	ok(Advice.next(s)["id"] == "unhappy" and Advice.next(s)["text"].begins_with("Elder Wendelin is losing patience"), "the unhappiest elder is named")
+	Advice.hear(s, "unhappy")
+	s["loans"].append({"lender": "x", "principal": 100.0, "rate": 0.08})
+	ok(Advice.next(s)["id"] == "debt" and Advice.next(s)["text"].contains("15%") and Advice.next(s)["text"].contains("8%"), "the first debt is explained at the real rates")
+	Advice.hear(s, "debt")
+	s["black_market_rate"] = 14.0
+	ok(Advice.next(s)["text"].contains("14 to the stone"), "falling points are explained at today's rate")
+	Advice.hear(s, "prices")
+	var sid: String = Province.developable(s).filter(func(x): return s["province"]["sites"][x]["owner"] == "")[0]
+	s["treasury"] = 9000.0
+	Province.develop(s, [sid])
+	s["province"]["sites"][sid]["integrity"] = 0.4
+	var site: Dictionary = s["province"]["sites"][sid]
+	var t: String = Advice.next(s)["text"]
+	ok(t.begins_with(site["name"].left(1).to_upper() + site["name"].substr(1)) and t.contains("can be taken") and t.contains("40%") and t.contains("for %d stones" % roundi(Province.dev_cost(site))), "a raided holding is named with the price of mending it")
+	Province.develop(s, [sid])
+	ok(Advice.next(s).is_empty(), "and deepening it does mend it")
+	s["province"]["sites"]["seat"]["integrity"] = 0.3
+	ok(Advice.next(s)["text"].contains("Nobody can take the abbey"), "the abbey is not said to be in danger of capture")
+	# What the elders claim about the rules.
+	s = Sim.new_game(5)
+	var p := Sim.default_policy(s)
+	ok(p["sponsor"][1] + p["sponsor"][2] >= 3 and Elders._agenda("martial", p, {}, []) > 0.0, "three sponsored into Lapis and Homunculus does please the Martial Hall")
+	p["sponsor"] = [9, 1, 1, 9]
+	ok(Elders._agenda("martial", p, {}, []) < 0.0, "and two does not")
+	Advice.stop(s)
+	ok(Advice.next(s).is_empty(), "no more advice means none")
+	Advice.start_over(s)
+	ok(Advice.next(s)["id"] == "welcome", "advice can be heard again from the beginning")
+	s["year"] = 12
+	s.erase("advice_heard")
+	ok(Advice.next(s).is_empty(), "an older game in its twelfth year is not taught the first")
+
+
+func _check_advice_screen() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.state = Sim.new_game(1)
+	main.policy = Sim.default_policy(main.state)
+	main._refresh()
+	ok(main.advice_panel.visible and main.advice_speaker.text == "Elder Rupert, Outer Affairs", "the first elder greets the player")
+	main.advice_go.pressed.emit()
+	ok(main.tabs.get_tab_title(main.tabs.current_tab) == "Budget" and main.advice_panel.visible, "an elder can show the tab and keeps talking")
+	for i in 3:
+		main.advice_panel.find_children("*", "Button", true, false)[0].pressed.emit()
+	ok(not main.advice_panel.visible and main.advice_again.visible, "the panel goes away once everyone has been heard")
+	main.end_year()
+	ok(main.advice_panel.visible, "and comes back when the next year brings more")
+	main.queue_free()
+
+
 func _check_ui_loads() -> void:
+	_check_advice_screen()
 	var scene: PackedScene = load("res://main.tscn")
 	ok(scene != null, "main scene loads")
 	if scene == null:

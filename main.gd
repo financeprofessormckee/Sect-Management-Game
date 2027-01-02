@@ -4,6 +4,7 @@ extends Control
 ## policy Dictionary; every rule lives in res://sim/.
 
 const Sim := preload("res://sim/simulation.gd")
+const Advice := preload("res://sim/advice.gd")
 const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
@@ -17,6 +18,11 @@ var tabs: TabContainer
 var summary_text: RichTextLabel
 var ledger_text: RichTextLabel
 var ledger_button: Button
+var advice_panel: PanelContainer
+var advice_speaker: Label
+var advice_text: Label
+var advice_go: Button
+var advice_again: Button
 var roster: Tree
 var budget_box: VBoxContainer
 var projection: Label
@@ -56,10 +62,55 @@ func _build() -> void:
 	tabs = TabContainer.new()
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(tabs)
+	_build_advice(root)
 	_build_report()
 	_build_budget()
 	_build_roster()
 	_build_province()
+
+
+## The elders' advice sits above the tabs, so it stays in view on the tab it talks about.
+func _build_advice(root: Control) -> void:
+	advice_panel = PanelContainer.new()
+	root.add_child(advice_panel)
+	root.move_child(advice_panel, 1)
+	var box := VBoxContainer.new()
+	advice_panel.add_child(box)
+	advice_speaker = _bold("")
+	box.add_child(advice_speaker)
+	advice_text = _label("")
+	advice_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(advice_text)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var heard := Button.new()
+	heard.text = "I understand"
+	heard.pressed.connect(func(): Advice.hear(state, Advice.next(state)["id"]); _refresh_advice())
+	row.add_child(heard)
+	advice_go = Button.new()
+	advice_go.pressed.connect(func(): _open_tab(Advice.next(state)["tab"]))
+	row.add_child(advice_go)
+	var stop := Button.new()
+	stop.text = "No more advice"
+	stop.pressed.connect(func(): Advice.stop(state); _refresh_advice())
+	row.add_child(stop)
+
+
+func _refresh_advice() -> void:
+	var a := Advice.next(state)
+	advice_panel.visible = not a.is_empty()
+	advice_again.visible = a.is_empty() and state["game_over"] == ""
+	if a.is_empty():
+		return
+	advice_speaker.text = "%s, %s" % [a["speaker"], a["hall"]]
+	advice_text.text = a["text"]
+	advice_go.text = "Show the %s tab" % a["tab"]
+
+
+func _open_tab(title: String) -> void:
+	for i in tabs.get_tab_count():
+		if tabs.get_tab_title(i).begins_with(title):
+			tabs.current_tab = i
 
 
 func _build_report() -> void:
@@ -75,6 +126,10 @@ func _build_report() -> void:
 	ledger_button.toggle_mode = true
 	ledger_button.toggled.connect(func(on): ledger_text.visible = on; ledger_button.text = "Hide the full ledger" if on else "Show the full ledger")
 	box.add_child(ledger_button)
+	advice_again = Button.new()
+	advice_again.text = "Hear the elders' advice from the beginning"
+	advice_again.pressed.connect(func(): Advice.start_over(state); _refresh_advice())
+	box.add_child(advice_again)
 	ledger_text = RichTextLabel.new()
 	ledger_text.bbcode_enabled = true
 	ledger_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -458,6 +513,7 @@ func _refresh() -> void:
 	header.text = "%s, %s   |   Year %d   |   Treasury %d stones   |   Debt %d   |   Points trade at %.1f to the stone   |   %d disciples" % [
 		Names.SECT_NAME, Names.PROVINCE, state["year"], state["treasury"], Econ.debt(state), state["black_market_rate"], state["disciples"].size()]
 	summary_text.text = report_text()
+	_refresh_advice()
 	ledger_text.text = _ledger_bbcode()
 	_write_inputs()
 	_fill_roster()
