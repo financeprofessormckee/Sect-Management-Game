@@ -7,6 +7,7 @@ extends RefCounted
 ## Dictionaries and Arrays, so the province saves as JSON and a seed replays exactly.
 
 const C := preload("res://sim/config.gd")
+const NewGame := preload("res://sim/new_game.gd")
 
 
 ## The five rival sects of the Margraviate of Nebelmark, one per aim, in a fixed order so the
@@ -282,6 +283,115 @@ static func _new_find(prov: Dictionary, rng: RandomNumberGenerator, from_sid: St
 	return {"id": id, "name": site["name"], "specialty": spec, "tier": tier, "site": site}
 
 
+## How dangerous a wild is, as an index into C.DANGER_LABEL: its tier, one worse for a bounty
+## site, where the beasts are the work.
+static func danger(site: Dictionary) -> int:
+	var level := int(site["tier"]) + (1 if site.get("specialty", "") == "bounty" else 0)
+	return clampi(level, 1, C.DANGER_LABEL.size() - 1)
+
+
+## The danger's weight against the party's strength, from 0 towards 1.
+static func peril(site: Dictionary, strength: float) -> float:
+	var weight: float = C.DANGER_WEIGHT[danger(site)]
+	return weight / (weight + maxf(0.01, strength))
+
+
+static func _find_chance(p: float, orders: String) -> float:
+	return (C.EXPEDITION_FIND_BASE - C.EXPEDITION_FIND_PERIL * p) * C.EXPEDITION_ORDERS[orders]["find"]
+
+
+static func _harm_chance(p: float, orders: String, leads: bool) -> float:
+	return C.EXPEDITION_HARM * p * C.EXPEDITION_ORDERS[orders]["harm"] * (C.EXPEDITION_LEADER_HARM if leads else 1.0)
+
+
+## Disciples of a realm fit to travel.
+static func _fit(state: Dictionary, realm: int) -> Array:
+	return state["disciples"].filter(func(d): return d["realm"] == realm and d["injured"] == 0)
+
+
+## How many expeditions the sect can man this year with the chosen party.
+static func parties_available(state: Dictionary, party: String) -> int:
+	var realms: Array = C.EXPEDITION_PARTIES[party]["realms"]
+	var most := 1000000
+	for r in C.REALMS.size():
+		if realms.count(r) > 0:
+			most = mini(most, _fit(state, r).size() / realms.count(r))
+	return most
+
+
+## The odds the player sees before sending a party: the chance of a find, of anyone being
+## hurt (wounded or killed), and of at least one death. Reckoned for a party of average strength from
+## those fit to travel, since nobody knows yet who will go. Draws no chance of its own.
+static func expedition_odds(state: Dictionary, sid: String, party: String, orders: String) -> Dictionary:
+	var strength := 0.0
+	for r in C.EXPEDITION_PARTIES[party]["realms"]:
+		var fit := _fit(state, r)
+		var sum := 0.0
+		for d in fit:
+			sum += NewGame.power_of(d["realm"], d["stage"])
+		strength += sum / fit.size() if fit.size() > 0 else NewGame.power_of(r, 0)
+	var p := peril(state["province"]["sites"][sid], strength)
+	var unhurt := 1.0
+	var no_death := 1.0
+	for i in C.EXPEDITION_PARTIES[party]["realms"].size():
+		var harm := _harm_chance(p, orders, i == 0)
+		unhurt *= 1.0 - harm
+		no_death *= 1.0 - harm * C.EXPEDITION_DEATH_SHARE * p
+	return {"find": _find_chance(p, orders), "harm": 1.0 - unhurt, "death": 1.0 - no_death}
+
+
+## Draw a party by lot from those fit to travel, strongest first. `away` holds the ids already
+## sent this year. Returns an empty list if the sect can't fill it.
+static func _muster(state: Dictionary, party: String, away: Dictionary, rng: RandomNumberGenerator) -> Array:
+	var members := []
+	var realms: Array = C.EXPEDITION_PARTIES[party]["realms"]
+	var pools := {}
+	for r in realms:
+		if not pools.has(r):
+			pools[r] = _fit(state, r).filter(func(d): return not away.has(d["id"]))
+			if pools[r].size() < realms.count(r):
+				return []
+	for r in realms:
+		members.append(pools[r].pop_at(rng.randi_range(0, pools[r].size() - 1)))
+	members.sort_custom(func(a, b):
+		var pa := NewGame.power_of(a["realm"], a["stage"])
+		var pb := NewGame.power_of(b["realm"], b["stage"])
+		return pa > pb if pa != pb else a["id"] < b["id"])
+	for d in members:
+		away[d["id"]] = true
+	return members
+
+
+## Settle who is hurt on one expedition. The dead leave the sect at once, with their points,
+## and every disciple of their realm takes it badly.
+static func _casualties(state: Dictionary, members: Array, p: float, orders: String, rng: RandomNumberGenerator) -> Dictionary:
+	var dead := []
+	var hurt := []
+	for i in members.size():
+		var d: Dictionary = members[i]
+		if rng.randf() >= _harm_chance(p, orders, i == 0):
+			continue
+		if rng.randf() < C.EXPEDITION_DEATH_SHARE * p:
+			dead.append(d)
+		else:
+			d["injured"] = rng.randi_range(C.EXPEDITION_INJURY_YEARS[0], C.EXPEDITION_INJURY_YEARS[1])
+			hurt.append(d)
+	for d in dead:
+		state["disciples"].erase(d)
+		state["cp_outstanding"] -= d["cp"]
+		for other in state["disciples"]:
+			if other["realm"] == d["realm"]:
+				other["sat"] = maxf(0.0, other["sat"] - C.EXPEDITION_DEATH_MOOD)
+	return {"dead": dead, "hurt": hurt}
+
+
+static func _names(people: Array) -> String:
+	var names := people.map(func(d): return d["name"])
+	if names.size() < 2:
+		return "".join(names)
+	return ", ".join(names.slice(0, -1)) + " and " + names[-1]
+
+
 ## Send disciples into unclaimed border wilds. Each expedition costs stones; on a success it
 ## charts a hidden remote wild (bringing it within reach) or uncovers a new resource site
 ## the sect can claim. New sites are appended to province["sites"] and logged in
@@ -289,13 +399,20 @@ static func _new_find(prov: Dictionary, rng: RandomNumberGenerator, from_sid: St
 ## year's development already spent from the treasury, so the two together never exceed it.
 ## The spent sum is booked as a ledger expense by the caller, so this does not touch the
 ## treasury itself.
-static func explore(state: Dictionary, targets: Array, committed := 0.0) -> Dictionary:
+##
+## `party` and `orders` are keys of C.EXPEDITION_PARTIES and C.EXPEDITION_ORDERS and hold for
+## every expedition of the year. Nobody goes out twice in a year, and a party that can't be
+## filled stays home and costs nothing. A find needs someone to come back and tell of it.
+static func explore(state: Dictionary, targets: Array, committed := 0.0, party: String = C.EXPEDITION_PARTY_DEFAULT, orders: String = C.EXPEDITION_ORDERS_DEFAULT) -> Dictionary:
 	var prov: Dictionary = state["province"]
 	var rng: RandomNumberGenerator = state["rng"]
 	var events := []
 	var spent := 0.0
 	var finds := []
 	var revealed := []
+	var dead := []
+	var hurt := []
+	var away := {}
 	var can: Array = explorable(state)
 	var sorted: Array = targets.duplicate()
 	sorted.sort()
@@ -303,27 +420,49 @@ static func explore(state: Dictionary, targets: Array, committed := 0.0) -> Dict
 		if sid not in can:
 			continue
 		can.erase(sid)
-		var cost: float = C.PROVINCE_EXPLORE_COST
+		var cost: float = C.EXPEDITION_PARTIES[party]["cost"]
 		if state["treasury"] - committed - spent < cost:
 			continue
-		spent += cost
 		var site: Dictionary = prov["sites"][sid]
-		if rng.randf() < C.PROVINCE_FIND_CHANCE:
+		var members := _muster(state, party, away, rng)
+		if members.is_empty():
+			events.append("No party could be raised for %s: too few disciples were fit to go." % site["name"])
+			continue
+		spent += cost
+		var strength := 0.0
+		for d in members:
+			strength += NewGame.power_of(d["realm"], d["stage"])
+		var p := peril(site, strength)
+		var line := ""
+		var toll := _casualties(state, members, p, orders, rng)
+		var found: bool = rng.randf() < _find_chance(p, orders) and toll["dead"].size() < members.size()
+		if found:
 			var remotes := _uncharted_remotes(prov)
 			if remotes.size() > 0 and rng.randf() < C.PROVINCE_REVEAL_SHARE:
 				var target_id: String = remotes[rng.randi_range(0, remotes.size() - 1)]
 				prov["sites"][target_id]["border"] = true
 				revealed.append(target_id)
-				events.append("Disciples pushing out of %s charted %s; it now lies within reach." % [site["name"], prov["sites"][target_id]["name"]])
+				line = "Pushing out of %s, %s charted %s; it now lies within reach." % [site["name"], _names(members), prov["sites"][target_id]["name"]]
 			else:
 				var find := _new_find(prov, rng, sid)
 				prov["sites"][find["id"]] = find["site"]
 				prov["finds"].append({"id": find["id"], "name": find["name"], "specialty": find["specialty"], "tier": find["tier"], "from": sid})
 				finds.append(find["id"])
-				events.append("Exploring out from %s, disciples uncovered %s — a %s site now open to claim." % [site["name"], find["name"], find["specialty"]])
+				line = "Exploring out from %s, %s uncovered %s, a %s site now open to claim." % [site["name"], _names(members), find["name"], find["specialty"]]
 		else:
-			events.append("An expedition into %s returned with nothing to show." % site["name"])
-	return {"events": events, "spent": spent, "finds": finds, "revealed": revealed}
+			line = "%s went into %s and found nothing." % [_names(members), site["name"]]
+		if toll["dead"].size() > 0:
+			line += " %s died there." % _names(toll["dead"])
+		if toll["hurt"].size() > 0:
+			line += " %s came back wounded." % _names(toll["hurt"])
+		if found:
+			for d in members:
+				if d not in toll["dead"]:
+					d["sat"] = minf(100.0, d["sat"] + C.EXPEDITION_FIND_MOOD)
+		dead.append_array(toll["dead"])
+		hurt.append_array(toll["hurt"])
+		events.append(line)
+	return {"events": events, "spent": spent, "finds": finds, "revealed": revealed, "dead": dead, "hurt": hurt}
 
 
 ## Each rival sect takes its turn once a year, pursuing its own aim: the raiders damage the

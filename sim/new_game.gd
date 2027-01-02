@@ -147,4 +147,6 @@ static func default_policy(state: Dictionary) -> Dictionary:
 		"restock": 0.0,
 		"claims": [],
 		"explore": [],
+		"explore_party": C.EXPEDITION_PARTY_DEFAULT,
+		"explore_orders": C.EXPEDITION_ORDERS_DEFAULT,
 	}

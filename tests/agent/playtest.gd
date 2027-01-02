@@ -7,6 +7,8 @@ extends SceneTree
 ##     --seed=1              first seed
 ##     --seeds=5             seeds for the steward variance table
 ##     --strategy=all        steward | miser | printer | expansionist | all
+##     --party=pneuma        who the expansionist sends exploring: a key of EXPEDITION_PARTIES
+##     --orders=careful      and how hard they push: careful | bold
 ##     --policy-file=PATH    play your own decisions: a JSON array of yearly policy
 ##                           patches (the last one repeats); any key of the policy works
 ##     --out=PATH            report path (default: print to stdout)
@@ -179,6 +181,8 @@ func _expansionist(s: Dictionary, p: Dictionary) -> void:
 	var exp := Province.explorable(s)
 	exp.sort()
 	p["explore"] = exp.slice(0, 2)
+	p["explore_party"] = args.get("party", C.EXPEDITION_PARTY_DEFAULT)
+	p["explore_orders"] = args.get("orders", C.EXPEDITION_ORDERS_DEFAULT)
 
 
 func _section(run: Dictionary) -> PackedStringArray:
