@@ -20,6 +20,7 @@ func _initialize() -> void:
 			years = int(a.trim_prefix("--years="))
 		elif a.begins_with("--seed="):
 			seed_value = int(a.trim_prefix("--seed="))
+	load("res://main.gd").save_dir = ""
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	set_meta("years", years)

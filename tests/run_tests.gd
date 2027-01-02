@@ -3,6 +3,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/run_tests.gd
 ## Prints one PASS or FAIL line per check and a total; exits 1 on any failure.
 
+const Save := preload("res://sim/save.gd")
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Province := preload("res://sim/province.gd")
@@ -28,6 +29,10 @@ class MapSpy extends "res://main.gd".ProvinceMapView:
 
 
 func _init() -> void:
+	load("res://main.gd").save_dir = ""
+	_check_saves()
+	_check_bad_saves()
+	_check_old_saves()
 	_check_determinism()
 	_check_ledger_and_invariants()
 	_check_currencies()
@@ -45,6 +50,7 @@ func _init() -> void:
 func _process(_delta: float) -> bool:
 	if map_spy == null:
 		_check_ui_loads()
+		_check_save_screens()
 		_check_planned_spending()
 		_add_map_spy()
 		return false
@@ -71,6 +77,145 @@ func _run(seed_value: int, years: int, tweak := Callable()) -> Dictionary:
 			tweak.call(p)
 		Sim.advance_year(s, p)
 	return s
+
+
+## A campaign saved and loaded every year must match one that never stopped.
+func _check_saves() -> void:
+	var plain := Sim.new_game(11)
+	var saved := Sim.new_game(11)
+	var same := true
+	for y in 30:
+		var orders := _save_orders(plain)
+		Sim.advance_year(plain, orders)
+		var back := Save.unpack(Save.pack(saved, _save_orders(saved)))
+		if back["error"] != "":
+			same = false
+			break
+		saved = back["state"]
+		Sim.advance_year(saved, back["policy"])
+		same = same and var_to_bytes(_bare(saved)) == var_to_bytes(_bare(plain)) and saved["rng"].state == plain["rng"].state
+	ok(same and plain["year"] == 31, "thirty years saved and loaded every year match thirty years played straight")
+	var text := Save.pack(plain, _save_orders(plain), "today")
+	var head := Save.heading(text)
+	ok(head["year"] == 31 and head["saved"] == "today" and head["disciples"] == plain["disciples"].size() and not head["over"], "a save's heading tells the slots apart")
+	ok(Save.unpack(text)["state"].keys() == plain.keys(), "a save keeps everything in the state")
+
+
+func _save_orders(s: Dictionary) -> Dictionary:
+	var p := Sim.default_policy(s)
+	p["recruits"] = 20
+	p["explore"] = Province.explorable(s).slice(0, 1)
+	p["claims"] = Province.developable(s).filter(func(sid): return sid not in p["explore"]).slice(0, 1)
+	return p
+
+
+func _bare(s: Dictionary) -> Dictionary:
+	var out := s.duplicate()
+	out.erase("rng")
+	return out
+
+
+func _check_bad_saves() -> void:
+	var s := Sim.new_game(12)
+	var text := Save.pack(s, Sim.default_policy(s))
+	var files := {"an empty file": "", "a file that is not a save": "{\"year\": 4}", "a list": "[1, 2]", "a save cut short": text.left(text.length() / 2)}
+	for bad in files:
+		ok(Save.unpack(files[bad])["error"] == Save.DAMAGED, "%s is turned down" % bad)
+	var h: Dictionary = JSON.parse_string(text)
+	var middle := int(h["data"].length() / 2)
+	h["data"] = h["data"].left(middle) + ("A" if h["data"][middle] != "A" else "B") + h["data"].substr(middle + 1)
+	ok(Save.unpack(JSON.stringify(h))["error"] == Save.DAMAGED, "a save with one letter changed is turned down")
+	h = JSON.parse_string(text)
+	h["format"] = Save.FORMAT + 1
+	ok(Save.unpack(JSON.stringify(h))["error"] == Save.TOO_NEW, "a save from a newer version is turned down as such")
+	var short := s.duplicate()
+	short.erase("elders")
+	ok(Save.unpack(Save.pack(short, {}))["error"] == Save.DAMAGED, "a save without its elders is turned down")
+
+
+## tests/saves/format_1.json was written by the first version that could save. It never changes.
+func _check_old_saves() -> void:
+	var old := Save.unpack(FileAccess.get_file_as_string("res://tests/saves/format_1.json"))
+	ok(old["error"] == "", "a save from the first version that had them opens")
+	if old["error"] != "":
+		return
+	var s: Dictionary = old["state"]
+	var worst := 0.0
+	for y in 10:
+		var rep := Sim.advance_year(s, old["policy"] if y == 0 else Sim.default_policy(s))
+		worst = maxf(worst, absf(rep.get("check", 1.0)))
+	ok(s["year"] == 16 and worst < 0.01, "that save plays ten more balanced years")
+	var fresh := Sim.new_game(3)
+	var p := Sim.default_policy(fresh)
+	var want := p.keys()
+	p.erase("explore")
+	p["recruits"] = 33
+	fresh.erase("province")
+	var back := Save.unpack(Save.pack(fresh, p))
+	ok(back["state"].has("province") and back["policy"].has_all(want) and back["policy"]["recruits"] == 33, "a save without the newest rules gains them and keeps the player's settings")
+
+
+func _check_save_screens() -> void:
+	var script = load("res://main.gd")
+	var dir := "user://test_saves_%d" % OS.get_process_id()
+	_empty(dir)
+	script.save_dir = dir
+	var main = _open_main()
+	ok(main.state["year"] == 1 and not main.notice.visible, "without a save the game starts at year 1")
+	# A game started by the clock could have lost the wild claimed below to a rival.
+	main._show_game(Sim.new_game(1), Sim.default_policy(Sim.new_game(1)))
+	main.end_year()
+	main.end_year()
+	var hall_grant: float = main.policy["budgets"]["martial"]
+	var mark := var_to_bytes(_bare(main.state))
+	main.queue_free()
+	main = _open_main()
+	ok(main.state["year"] == 3 and var_to_bytes(_bare(main.state)) == mark and main.policy["budgets"]["martial"] == hall_grant, "opening the game again goes on with the same game")
+	ok(main.header.text.contains("Year 3") and main.notice.text.contains("year 3"), "the screens show the year it goes on from")
+	main.inputs["recruits"].value = 42
+	main.claim_boxes["wild_0"].button_pressed = true
+	main.save_to("slot_2")
+	ok(Save.read_heading(dir, "slot_2")["year"] == 3 and not Save.exists(dir, "slot_1"), "saving to a slot fills that slot alone")
+	main.end_year()
+	main.load_from("slot_2")
+	ok(main.state["year"] == 3 and main.inputs["recruits"].value == 42 and main.claim_boxes["wild_0"].button_pressed, "loading a slot brings back the year and the settings on the screens")
+	main.inputs["stipend_0"].value = 9
+	ok(main.policy["stipend"][0] == 9 and main.stipend_costs.size() == C.REALMS.size(), "the screens still work after loading")
+	main.queue_free()
+	main = _open_main()
+	ok(main.state["year"] == 3 and main.policy["recruits"] == 42, "the loaded game is the one that opens next time")
+	main.new_game()
+	ok(main.state["year"] == 1, "a new game starts at year 1")
+	main.queue_free()
+	main = _open_main()
+	ok(main.state["year"] == 1 and Save.exists(dir, "slot_2"), "a new game takes over from the old one and leaves the slots alone")
+	main.queue_free()
+	var f := FileAccess.open(Save.path(dir, Save.AUTO), FileAccess.WRITE)
+	f.store_string("scrambled")
+	f.close()
+	main = _open_main()
+	main.end_year()
+	ok(main.state["year"] == 2 and FileAccess.get_file_as_string(Save.path(dir, "auto_unreadable")) == "scrambled", "a damaged save starts a new game and is kept aside")
+	main.queue_free()
+	script.save_dir = ""
+	main = _open_main()
+	main.end_year()
+	ok(Save.read_heading(dir, Save.AUTO)["year"] == 2 and main.saves_grid.get_child_count() == 0, "with saving off nothing is read or written")
+	main.queue_free()
+	_empty(dir)
+
+
+func _open_main() -> Control:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	return main
+
+
+func _empty(dir: String) -> void:
+	if DirAccess.dir_exists_absolute(dir):
+		for name in DirAccess.get_files_at(dir):
+			DirAccess.remove_absolute(dir.path_join(name))
+		DirAccess.remove_absolute(dir)
 
 
 func _check_determinism() -> void:

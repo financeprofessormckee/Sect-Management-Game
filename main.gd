@@ -3,14 +3,24 @@ extends Control
 ## the sect roster. The screens only read the state and the last report, and only write a
 ## policy Dictionary; every rule lives in res://sim/.
 
+const Save := preload("res://sim/save.gd")
 const Sim := preload("res://sim/simulation.gd")
 const C := preload("res://sim/config.gd")
 const Econ := preload("res://sim/economy.gd")
 const Names := preload("res://sim/names.gd")
 const Province := preload("res://sim/province.gd")
 
+## Where saved games are kept. Scripts that open this screen set it to "", so that they neither
+## read nor overwrite the saves of whoever runs them.
+static var save_dir := "user://saves"
+
 var state: Dictionary
 var policy: Dictionary
+
+var notice: Label
+var saves_grid: GridContainer
+var ask: ConfirmationDialog
+var on_yes := Callable()
 
 var header: Label
 var tabs: TabContainer
@@ -33,8 +43,37 @@ var rivals_tree: Tree
 
 
 func _ready() -> void:
-	state = Sim.new_game(int(Time.get_unix_time_from_system()) % 100000)
-	policy = Sim.default_policy(state)
+	var problem := ""
+	var saved := {"error": "none"}
+	if save_dir != "" and Save.exists(save_dir, Save.AUTO):
+		saved = Save.read(save_dir, Save.AUTO)
+		if saved["error"] != "":
+			problem = "Your last game could not be opened, so this is a new one. %s The file is kept beside the other saves." % saved["error"]
+			Save.set_aside(save_dir, Save.AUTO)
+	if saved["error"] == "":
+		_show_game(saved["state"], saved["policy"])
+		_say("Your game goes on from the start of year %d." % state["year"])
+	else:
+		_start_new()
+		_say(problem)
+
+
+func _start_new() -> void:
+	var fresh := Sim.new_game(int(Time.get_unix_time_from_system()) % 100000)
+	_show_game(fresh, Sim.default_policy(fresh))
+
+
+## Puts a game on the screens, which are built afresh so that nothing of the last one stays.
+func _show_game(s: Dictionary, p: Dictionary) -> void:
+	state = s
+	policy = p
+	for c in get_children():
+		remove_child(c)
+		c.queue_free()
+	inputs.clear()
+	stipend_costs.clear()
+	claim_boxes.clear()
+	explore_boxes.clear()
 	_build()
 	_refresh()
 
@@ -53,6 +92,11 @@ func _build() -> void:
 	end.text = "End the year"
 	end.pressed.connect(end_year)
 	bar.add_child(end)
+	notice = Label.new()
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
+	notice.visible = false
+	root.add_child(notice)
 	tabs = TabContainer.new()
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(tabs)
@@ -60,6 +104,7 @@ func _build() -> void:
 	_build_budget()
 	_build_roster()
 	_build_province()
+	_build_saves()
 
 
 func _build_report() -> void:
@@ -226,6 +271,112 @@ func _build_province() -> void:
 	rivals_tree.custom_minimum_size = Vector2(0, 160)
 	rivals_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side.add_child(rivals_tree)
+
+
+func _build_saves() -> void:
+	var box := VBoxContainer.new()
+	box.name = "Saved games"
+	box.add_theme_constant_override("separation", 12)
+	tabs.add_child(box)
+	box.add_child(_label("The game saves itself at the end of every year and goes on from there when you open it again. Budget changes made since then are kept only if you save to a slot."))
+	saves_grid = GridContainer.new()
+	saves_grid.columns = 4
+	saves_grid.add_theme_constant_override("h_separation", 16)
+	box.add_child(saves_grid)
+	var where := "Saves stay on this computer."
+	if OS.has_feature("web"):
+		where = "Saves stay in this browser. Clearing its data for this site deletes them."
+		if not OS.is_userfs_persistent():
+			where = "This browser does not let the game keep saves, so they are gone once you close the tab. A private window often does this."
+	box.add_child(_label(where))
+	var fresh := Button.new()
+	fresh.text = "Start a new game"
+	fresh.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	fresh.pressed.connect(func(): _confirm("Start a new game? " + _leaving(), "Start", new_game))
+	box.add_child(fresh)
+	ask = ConfirmationDialog.new()
+	ask.title = "Are you sure?"
+	ask.dialog_autowrap = true
+	ask.confirmed.connect(func(): on_yes.call_deferred())
+	add_child(ask)
+
+
+func _refresh_saves() -> void:
+	for c in saves_grid.get_children():
+		saves_grid.remove_child(c)
+		c.queue_free()
+	if save_dir == "":
+		return
+	for i in Save.SLOTS.size():
+		var slot: String = Save.SLOTS[i]
+		var used := Save.exists(save_dir, slot)
+		var head := Save.read_heading(save_dir, slot) if used else {"error": ""}
+		saves_grid.add_child(_bold("Slot %d" % (i + 1)))
+		saves_grid.add_child(_label(_slot_text(head) if used else "Empty"))
+		var keep := Button.new()
+		keep.text = "Save to slot %d" % (i + 1)
+		keep.pressed.connect(func():
+			if used:
+				_confirm("Replace the game in slot %d? It holds: %s" % [i + 1, _slot_text(head)], "Replace", save_to.bind(slot))
+			else:
+				save_to(slot))
+		saves_grid.add_child(keep)
+		var open := Button.new()
+		open.text = "Load slot %d" % (i + 1)
+		open.disabled = not used or head["error"] != ""
+		open.pressed.connect(func(): _confirm("Load slot %d? %s" % [i + 1, _leaving()], "Load", load_from.bind(slot)))
+		saves_grid.add_child(open)
+
+
+func _slot_text(head: Dictionary) -> String:
+	if head["error"] != "":
+		return head["error"]
+	return "Year %d, %d disciples, %d stones, debt %d%s. Saved %s." % [
+		head["year"], head["disciples"], head["treasury"], head["debt"], ", voted out" if head["over"] else "", head["saved"]]
+
+
+func _leaving() -> String:
+	return "You leave the game you are playing, now in year %d. Save it to a slot first if you want to come back to it." % state["year"]
+
+
+func _confirm(text: String, yes: String, then: Callable) -> void:
+	on_yes = then
+	ask.dialog_text = text
+	ask.ok_button_text = yes
+	ask.popup_centered(Vector2i(460, 0))
+
+
+func _say(text: String) -> void:
+	notice.text = text
+	notice.visible = text != ""
+
+
+func new_game() -> void:
+	_start_new()
+	_say(_keep(Save.AUTO))
+
+
+func save_to(slot: String) -> void:
+	var problem := _keep(slot)
+	_say(problem if problem != "" else "Saved to slot %d." % (Save.SLOTS.find(slot) + 1))
+	_refresh_saves()
+
+
+func load_from(slot: String) -> void:
+	var saved := Save.read(save_dir, slot)
+	if saved["error"] != "":
+		_say(saved["error"])
+		return
+	_show_game(saved["state"], saved["policy"])
+	var problem := _keep(Save.AUTO)
+	_say(problem if problem != "" else "Loaded slot %d." % (Save.SLOTS.find(slot) + 1))
+
+
+## Saves the game on the screens, and returns "" or what went wrong.
+func _keep(slot: String) -> String:
+	if save_dir == "":
+		return ""
+	return Save.write(save_dir, slot, state, policy, Time.get_datetime_string_from_system(false, true))
 
 
 ## Paints the map and refreshes the holdings list and the develop checkboxes.
@@ -450,6 +601,7 @@ func end_year() -> void:
 	for k in ["stipend", "sponsor", "reward", "dues", "recruits", "noble_quota", "promotion"]:
 		next[k] = policy[k]
 	policy = next
+	_say(_keep(Save.AUTO))
 	_refresh()
 	tabs.current_tab = 0
 
@@ -462,6 +614,7 @@ func _refresh() -> void:
 	_write_inputs()
 	_fill_roster()
 	_refresh_province()
+	_refresh_saves()
 
 
 func report_text() -> String:
@@ -477,7 +630,7 @@ func report_text() -> String:
 		for e in rep["events"]:
 			t += "- " + e + "\n"
 	if state["game_over"] != "":
-		t += "\n[b]%s[/b]\n" % state["game_over"]
+		t += "\n[b]%s[/b]\n\nYou can start a new game on the Saved games tab.\n" % state["game_over"]
 	return t
 
 
