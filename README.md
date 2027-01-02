@@ -17,9 +17,11 @@ This is an **early demo**. [Tell me what you think](https://github.com/financepr
 
 If enough elders lose patience with you, they vote you out.
 
-## No saves yet
+## Saving
 
-The demo cannot save. Closing or reloading the tab ends your game.
+The game saves itself at the end of every year. Close or reload the tab and it goes on from there. The **Saved games** tab has three slots to keep a game in, and a button to start a new one.
+
+Saves stay in your browser, so another browser or computer doesn't have them, and clearing your browser's data for the site deletes them.
 
 ## Known problems
 
